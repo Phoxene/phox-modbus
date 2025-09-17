@@ -7,17 +7,15 @@ where = ["src"]
 
 [project]
 name = "phox-modbus"
-version = "1.2.2"
+version = "1.2.3dev0"
 license = "MIT"
 authors = [{ name="Aurelien PLANTIN", email="a.plantin@phoxene.com"}]
 dependencies = ["pyserial>=3.5"]
 keywords = ["python", "phoxene", "Sx-IP", "SxIP", "Sx-LED"] 
-description = "Basic drivers to manage PHOXENE flash devices"
+description = "Basic drivers to manage PHOXENE Modbus devices"
 readme = "README.md"
-requires-python = ">=3.7"
+requires-python = ">=3.9"
 classifiers = [
-	"Programming Language :: Python :: 3.7",
-	"Programming Language :: Python :: 3.8",
 	"Programming Language :: Python :: 3.9",
 	"Programming Language :: Python :: 3.10",
 	"Programming Language :: Python :: 3.11",

@@ -1,8 +1,4 @@
 # -*- coding: utf-8 -*-
-# Copyright (c) 2025 PHOXENE
-# MIT License: 
-# https://opensource.org/license/mit/
-#
 """ Test for phox_modbus module
 
 """

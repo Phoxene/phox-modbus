@@ -1,3 +1,10 @@
+
+## [1.2.3]
+- Minor corrections
+- Requiers Python >= 3.9
+- Remove oudated logs and information from the modbus.py file
+- Ajout du fichier CONTRIBUTING.md
+
 ## [1.2.2] - 2025-09-16
 - Correct an issue with GitHub sigstore
 
