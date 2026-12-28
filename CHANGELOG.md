@@ -4,6 +4,10 @@
 - Requiers Python >= 3.9
 - Remove oudated logs and information from the modbus.py file
 - Ajout du fichier CONTRIBUTING.md
+- Add support for Modbus function 22 (Mask write register)
+- Fix an incomplete frame issue that occurs with long frames in fast mode
+- Fix the fallback to legacy mode for functions not supported in fast mode
+- Fix the run indicator status decoding in report_server_id ("OFF" was not recognized)
 
 ## [1.2.2] - 2025-09-16
 - Correct an issue with GitHub sigstore

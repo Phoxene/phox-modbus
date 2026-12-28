@@ -322,6 +322,29 @@ class Modbus:
         self._request(device_addr = device_addr, instr = 6, 
                       reg_addr = reg_addr, data = value, **kwargs)
 
+    def mask_write_register(self,
+                       device_addr: int,
+                       reg_addr: int,
+                       and_mask: int,
+                       or_mask: int,
+                       **kwargs
+                       ) -> None:       
+        """Implements Modbus function 22: Mask write register.
+
+        :param device_addr: Modbus slave address of the device (0 to 247).
+        :param reg_addr: Starting address (0x0000 to 0xFFFF).
+        :param and_mask: AND mask of the value to write (0x0000 to 0xFFFF).
+        :param or_mask: OR mask of the value to write (0x0000 to 0xFFFF).
+
+        :raises ValueError: Arguments are out of range.
+        :raises ModbusError: Modbus protocol error
+                             or the device answers with an exception.
+        :raises serial.SerialException: Serial port is missing, busy,
+                                        or can not be configured.
+        """          
+        self._request(device_addr = device_addr, instr = 22, 
+                      reg_addr = reg_addr, and_mask = and_mask, or_mask = or_mask, **kwargs)
+
     def query_data(self, device_addr: int, value = int, **kwargs) -> int:
         """Implements Modbus function 08 > Sub-function 00: Query data.
 
@@ -502,6 +525,7 @@ class Modbus:
             * Fonction 12 (get comm event log)
             * Fonction 16 (write_registers)
             * Fonction 17 (Report server ID)
+            * Fonction 22 (Mask write register)
             * Fonction 43 (Read Device Identification)
 
         :param kwargs:
@@ -512,6 +536,8 @@ class Modbus:
                 mei_type (int): Mei type required for function 43
                 id_code (int): id_code required for function 43
                 object_id (int): object id required for function 43
+                and_mask (int): and mask required for function 22
+                or_mask (int): or mask required for function 22
                 timeout (int): modbus timeout be used instead of default timeout
 
         :returns int or list[int] or dict: of value(s) returned by the modbus device
@@ -537,7 +563,7 @@ class Modbus:
 
         if device_addr not in MODBUS_ADDR_RANGE:
             raise ValueError(f"Modbus address shall be in [0..247]")
-        if device_addr == BROADCAST_ADDR and instr not in [5, 6]:
+        if device_addr == BROADCAST_ADDR and instr not in [5, 6, 22]:
             raise ValueError(f"Unsupported Modbus instruction {instr} "
                              "in broadcast")
         if mode not in ['legacy','fast']:
@@ -554,6 +580,12 @@ class Modbus:
         
         if 'value' in kwargs and kwargs['value'] not in DATA_RANGE:
             raise ValueError(f"Value {kwargs['value']} "
+                             f"is not in {DATA_RANGE}")
+        if 'and_mask' in kwargs and kwargs['and_mask'] not in DATA_RANGE:
+            raise ValueError(f"Value {kwargs['and_mask']} "
+                             f"is not in {DATA_RANGE}")
+        if 'or_mask' in kwargs and kwargs['or_mask'] not in DATA_RANGE:
+            raise ValueError(f"Value {kwargs['or_mask']} "
                              f"is not in {DATA_RANGE}")
         if 'data' in kwargs:
             if kwargs['data'] == None:
@@ -628,6 +660,12 @@ class Modbus:
             for value in data:
                 tx_data.extend(_word2bytes(value))
         
+        # 22: Mask write register
+        elif instr == 22:
+            tx_data.extend(_word2bytes(kwargs['reg_addr']))
+            tx_data.extend(_word2bytes(kwargs['and_mask']))
+            tx_data.extend(_word2bytes(kwargs['or_mask']))
+
         # 43: Read device identification
         elif instr == 43:      
             tx_data.append(kwargs['mei_type'])
@@ -697,6 +735,8 @@ class Modbus:
            return self._decode_instr_12(rx_data)
         if rx_data[1] == 17:
             return self._decode_instr_17(rx_data)
+        if rx_data[1] == 22:
+            return self._decode_instr_22(rx_data, tx_data)
         if rx_data[1] == 43:
             return self._decode_instr_43(rx_data, kwargs['idcode'])
         # Received instruction is not implemented at reception side 
@@ -804,7 +844,7 @@ class Modbus:
     def _decode_instr_17(self, rx_data : list) -> dict:
         byte_count = rx_data[2]
         id_length = byte_count - 1
-        if rx_data[1 + byte_count] == 0:
+        if rx_data[byte_count + 2] == 0:
             run_indicator_status = "OFF"
         elif rx_data[byte_count + 2] == 0xFF:
             run_indicator_status = "ON"
@@ -816,6 +856,17 @@ class Modbus:
         dict["Server ID"] = ''.join(chr(c) for c in rx_data[3 : 3 + id_length])
         dict["Run indicator status"] = run_indicator_status
         return(dict)
+
+    def _decode_instr_22(self, rx_data : list, tx_data: list) -> None:
+        if len(rx_data)!= 10:
+            self.feedback(Event = "Frame_lenght_error", Received = rx_data)
+            raise InvalidResponseError("Frame lenght error :", len(rx_data))
+        # Check the frame content conformity (shall be an echo)
+        if rx_data[2:8] != tx_data[2:8]:
+            self.feedback(Event = "Unexpected_content", Received = rx_data)
+            raise InvalidResponseError("Returned content does not match")
+        self.feedback(Event = "Frame_OK", Received = rx_data)
+        return  
 
     def _decode_instr_43(self, rx_data : list, idcode : int) -> list:
         # MEI type = 14: Read device identification                     
@@ -872,17 +923,22 @@ class Modbus:
         # --- Modbus reception in fast mode
         # (computation of the expected receveid frame lenght instead of timeout)
         # Exceptions and functions for which 5 bytes are expected:
+        
+        expected_length = len(rx_data)
+
         if rx_data[1] == 7 or rx_data[1] > 127:           
             pass
         # Functions for which rx_data[2] is a byte_count
-        # -> expecting "byte_count" more bytes
         elif rx_data[1] in [3, 4, 12, 17, 23]:
+            expected_length += rx_data[2]
             rx_data.extend(list(self.serial_link.read(rx_data[2])))
         # Functions for which 8 bytes (3 more bytes) are expected
         elif rx_data[1] in [5, 6, 8, 11, 15, 16]:
+            expected_length += 3
             rx_data.extend(list(self.serial_link.read(3)))
         # Functions for which 10 bytes (5 more bytes) are expected
         elif rx_data[1] == 22:
+            expected_length += 5
             rx_data.extend(list(self.serial_link.read(5)))
         # Function 43: Encapsulated Interface Transport
         elif rx_data[1] == 43:
@@ -891,19 +947,31 @@ class Modbus:
                 # A minimum of 13 bytes (8 more bytes) are expected
                 # 5 more byte are read
                 rx_data.extend(list(self.serial_link.read(5)))
-                number_of_objects = rx_data[7]
+                expected_length += 5
                 index = 8                     # First object ID position in rx_data is on byte 8
                 for i in range(0, rx_data[7]):          # rx_data[7] is the number of objects in the frame
+                    #### ICI il y a un problème: Si les données n'arrivent pas assez vite on ne pourra pas lire le nombre d'octets attendu                    object_length = rx_data[index + 1]
                     object_length = rx_data[index + 1]
                     # Expected frame size is increased from object lenght + 2 bytes
                     rx_data.extend(list(self.serial_link.read(object_length + 2)))
+                    expected_length += 2
                     index += object_length + 2
          # If the function is not supported in fast mode, turn to legacy mode
         else:
             self.feedback(Event = "Received frame can't be decoded in fast mode, turn to legacy mode")
-            return self.legacy_reception(rx_data)
+            return self._legacy_reception(rx_data)
+        
+        # If the expected frame length is not received, wait for T1.5 timeout and read the remaining bytes 
+        if len(rx_data) < expected_length:
+            time.sleep(self.t15)
+            if self.serial_link.in_waiting == 0:
+                self.feedback(Event = "A T1.5 timeout occured before receiving all expected data")
+            bytes_to_read = expected_length - len(rx_data)
+            rx_data.extend(list(self.serial_link.read(bytes_to_read)))
+        
         time.sleep(self.t35)
-        # If some data in the receive buffer
+        
+        # If some unexpected data comes in the receive buffer after reading the expected frame length.
         while self.serial_link.in_waiting != 0:
             extra_data = list(self.serial_link.read(self.serial_link.in_waiting))
             self.feedback(Event = "Extra data received before T3.5 timeout", Received = extra_data)
