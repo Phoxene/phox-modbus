@@ -2,3 +2,5 @@
 /.vscode
 /MANIFEST.in
 /phox_modbus.code-workspace
+__pycache__/
+/docs/build/
