@@ -8,6 +8,7 @@
 - Fix an incomplete frame issue that occurs with long frames in fast mode
 - Fix the fallback to legacy mode for functions not supported in fast mode
 - Fix the run indicator status decoding in report_server_id ("OFF" was not recognized)
+- report_server_id: "Server ID" is an int when the device returns an 8-bit ID (still a str for historical firmwares)
 
 ## [1.2.2] - 2025-09-16
 - Correct an issue with GitHub sigstore

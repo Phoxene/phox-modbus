@@ -502,7 +502,9 @@ class Modbus:
 
         :param device_addr: Modbus slave address of the device (0 to 247).
 
-        :returns dict: Server ID (str), Run indicator status ('ON' or 'OFF")
+        :returns dict: Server ID, Run indicator status ('ON' or 'OFF')
+            Server ID is a str for historical firmwares (several bytes)
+            and an int (0 to 255) for firmwares that return an 8-bit ID.
         
         :raises ValueError: Arguments are out of range.
         :raises ModbusError: Modbus protocol error
@@ -853,7 +855,12 @@ class Modbus:
             raise InvalidResponseError("Unexpected value for run indicator status field")
         self.feedback(Event = "Frame_OK", Received = rx_data)
         dict = {}
-        dict["Server ID"] = ''.join(chr(c) for c in rx_data[3 : 3 + id_length])
+        if id_length == 1:
+            # New firmwares: 8-bit numeric ID
+            dict["Server ID"] = rx_data[3]
+        else:
+            # Historical firmwares: ID is a string
+            dict["Server ID"] = ''.join(chr(c) for c in rx_data[3 : 3 + id_length])
         dict["Run indicator status"] = run_indicator_status
         return(dict)
 
