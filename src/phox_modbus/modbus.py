@@ -2,7 +2,7 @@
 """ Python driver for Modbus RTU on serial port.
 
 Usage:
-    This driver has been developped as Modbus layer for
+    This driver has been developed as Modbus layer for
     Phoxene's devices that implements a serial Modbus communication.
     
     It is mainly used by Phoxene's applications or device drivers
@@ -40,8 +40,14 @@ Exceptions handling:
 """
 
 import time
+from importlib.metadata import PackageNotFoundError, version
+
 import serial
-from threading import Timer
+
+try:
+    __version__ = version("phox-modbus")
+except PackageNotFoundError:        # Sources used without installation, or frozen application
+    __version__ = "unknown"
 
 exceptions_dict = {
     1 : "Illegal function",
@@ -127,24 +133,28 @@ class Modbus:
     .. note::
         A feedback (sent and received frames...) is provided by registering
         a function using the register_feedback_handler method
-        
-        Feedback events are (CRC_error, Frame_OK, Empty_frame, 
-        Frame_lenght_error, Unexpected_content, ...)   
+
+    All the methods that send a request also accept the following keyword arguments:
+
+    * timeout (float): read timeout in seconds, for this request only.
+    * mode (str): 'fast' (default) or 'legacy'. The fast mode computes the length of the
+      response, the legacy mode waits for the T1.5 timeout.
+    * hack (str): sends a corrupted request, in order to test a device: 'bad_parity',
+      'bad_baudrate', 'serial_overflow', 'corrupt_crc', 'add_one_byte', 'add_two_bytes'
+      or 'miss_one_byte'.
     
-    :param port: Serial port name or None (default).
+    :param port: Serial port name or None (default). If a name is given, the port is opened immediately.
     :param baudrate: Serial link baudrate. Default is 19200.
     :param timeout: Read timeout in seconds. Default is 0.1s.
-    :param parity: Serial link parity. Possible valuers are 'even' (default) or 'odd'
+    :param parity: Serial link parity. Possible values are 'even' (default) or 'odd'
     :param max_serial_latency: Shall be set to the maximum expected serial latency of the system
                                Default is 0.001s
-                               Increase this parameter if peaces of frame are lost in legacy mode
-
-    :returns: A modbus link object
+                               Increase this parameter if pieces of frame are lost in legacy mode
     """
     def __init__(self, 
                  port: str = None, 
                  baudrate: int = 19200, 
-                 timeout: int = 0.1, 
+                 timeout: float = 0.1, 
                  parity: str = 'even',
                  max_serial_latency = 0.001
                  ):   
@@ -191,14 +201,20 @@ class Modbus:
 
     @property
     def timeout(self):
-        """Get or set the Modbus link receive timeout.
+        """Get or set the Modbus link receive timeout, in seconds.
+        It applies to all the next requests, except those that have their own timeout argument.
         Setting to a new value will reconfigure the serial port automatically.
         """
-        return(self.serial_link.timeout)
+        return(self.default_timeout)
+
     @timeout.setter
     def timeout(self, timeout):
+        self._set_serial_timeout(timeout)
+        self.default_timeout = timeout
+
+    def _set_serial_timeout(self, timeout):
         if not isinstance (timeout, (int, float)):
-            raise ValueError ("timeout parameter must be an integer")
+            raise ValueError ("timeout parameter must be a number")
         self.serial_link.timeout = timeout
 
     @property
@@ -209,20 +225,34 @@ class Modbus:
     def register_feedback_handler(self, handler) -> None:
         """Register a feedback output handler.
 
+        The handler is called with keyword arguments that depend on the feedback,
+        so it shall accept any of them (``def handler(**kwargs)``):
+
+        * Sent (list of int): frame sent to the device.
+        * Event (str): 'Frame_OK', 'No_response', 'CRC_error', 'Frame_lenght_error',
+          'Unexpected_content', 'Modbus Exception' or a description of the event.
+        * Received (list of int or None): received frame. Always comes with Event.
+
+        .. warning::
+            Frames are transmitted as they are. A key given to write_single_coil (f_key)
+            is included in the sent frame and in its echo: do not log them.
+
         :param handler: Function called each time there is
-                        a feedback from the Modbus class
+                        a feedback from the Modbus class.
+                        It replaces the previous one.
         """
         self.feedback = handler
 
     def open(self, port = None) -> None:
         """Open the Modbus link.
 
-        :param port: Serial port name or None (default).      
+        :param port: Serial port name. If None (default), the last port used is opened again.
 
         :raises serial.SerialException: Serial port is missing, busy,
                                         or can not be configured.
         """
-        self.serial_link.port = port
+        if port is not None:
+            self.serial_link.port = port
         self.serial_link.open()
  
     def close (self) -> None:
@@ -241,7 +271,8 @@ class Modbus:
         :param reg_addr: Starting address (0x0000 to 0xFFFF).
         :param nb_reg: Quantity of registers to read (1 to 125).
 
-        :returns list of int: Registers' content.
+        :returns: Registers' content.
+        :rtype: list[int]
 
         :raises ValueError: Arguments are out of range.
         :raises ModbusError: Modbus protocol error
@@ -262,7 +293,8 @@ class Modbus:
         :param device_addr: Modbus slave address of the device (0 to 247).
         :param reg_addr: Starting address (0x0000 to 0xFFFF).
 
-        :returns int: Register' value.
+        :returns: Register's value.
+        :rtype: int
 
         :raises ValueError: Arguments are out of range.
         :raises ModbusError: Modbus protocol error
@@ -284,8 +316,8 @@ class Modbus:
 
         :param device_addr: Modbus slave address of the device (0 to 247).
         :param coil_addr: Coil's address (0x0000 to 0xFFFF).
-        :param state: 'ON' or 'OFF'.
-        :param kwargs: optional f_key argument
+        :param state: 'ON', 'OFF' or 'KEY' (PHOXENE devices only: sends the value of f_key).
+        :param f_key: Value to send (0x0000 to 0xFFFF) when state is 'KEY'. Ignored otherwise.
         
         :raises ValueError: Arguments are out of range.
         :raises ModbusError: Modbus protocol error
@@ -345,13 +377,14 @@ class Modbus:
         self._request(device_addr = device_addr, instr = 22, 
                       reg_addr = reg_addr, and_mask = and_mask, or_mask = or_mask, **kwargs)
 
-    def query_data(self, device_addr: int, value = int, **kwargs) -> int:
+    def query_data(self, device_addr: int, value: int, **kwargs) -> int:
         """Implements Modbus function 08 > Sub-function 00: Query data.
 
         :param device_addr: Modbus slave address of the device (0 to 247).
-        :param data: Value to query (0x0000 to 0xFFFF).
+        :param value: Value to query (0x0000 to 0xFFFF).
 
-        returns int: The query data returned value.
+        :returns: The query data returned value.
+        :rtype: int
 
         :raises ValueError: Arguments are out of range.
         :raises ModbusError: Modbus protocol error
@@ -376,7 +409,8 @@ class Modbus:
     def return_diag_register(self, device_addr: int, **kwargs) -> int:
         """Implements Modbus function 08 > Sub-functions 02: Return diag register.
 
-        :returns int: Status
+        :returns: Status
+        :rtype: int
         
         :raises ModbusError: Modbus protocol error
                             or the device answers with an exception.
@@ -401,9 +435,12 @@ class Modbus:
         """Implements Modbus function 08 > Sub-functions 11 to 18: Return counters.
         
         :param device_addr: Modbus slave address of the device (0 to 247).
-        :param subfunction: Sub-function (11 to 18).
+        :param subfunction: Sub-function (11 to 18). The other diagnostic sub-functions are
+                            accepted too, including 1 (restart communication)
+                            and 10 (clear counters), that modify the state of the device.
 
-        :returns int: The requested counter value.
+        :returns: The requested counter value.
+        :rtype: int
 
         :raises ValueError: Arguments are out of range.
         :raises ModbusError: Modbus protocol error
@@ -454,7 +491,9 @@ class Modbus:
                        (01: basic, 02: regular, 03: extended, 04: specific)
         :param object_id: Id of the first requested object
 
-        :returns dict: dictionnay of id objects.
+        :returns: Objects of the device, as text for the standard ones ('VendorName', 'ProductCode'...).
+            The other objects are lists of bytes, and their key is the object id (int).
+        :rtype: dict
         
         :raises ValueError: Arguments are out of range.
         :raises ModbusError: Modbus protocol error
@@ -471,7 +510,8 @@ class Modbus:
 
         :param device_addr: Modbus slave address of the device (0 to 247).
 
-        :returns dict: Status (int), Event count (int), Events (list[64])
+        :returns: 'Status' (int), 'Event count' (int), 'Message count' (int), 'Events' (list of int, max 64)
+        :rtype: dict
         
         :raises ValueError: Arguments are out of range.
         :raises ModbusError: Modbus protocol error
@@ -486,7 +526,8 @@ class Modbus:
 
         :param device_addr: Modbus slave address of the device (0 to 247).
 
-        :returns dict: Status (int), Event count (int)
+        :returns: 'Status' (int), 'Event count' (int)
+        :rtype: dict
         
         :raises ValueError: Arguments are out of range.
         :raises ModbusError: Modbus protocol error
@@ -502,9 +543,10 @@ class Modbus:
 
         :param device_addr: Modbus slave address of the device (0 to 247).
 
-        :returns dict: Server ID, Run indicator status ('ON' or 'OFF')
+        :returns: 'Server ID', 'Run indicator status' ('ON' or 'OFF').
             Server ID is a str for historical firmwares (several bytes)
             and an int (0 to 255) for firmwares that return an 8-bit ID.
+        :rtype: dict
         
         :raises ValueError: Arguments are out of range.
         :raises ModbusError: Modbus protocol error
@@ -542,7 +584,7 @@ class Modbus:
                 or_mask (int): or mask required for function 22
                 timeout (int): modbus timeout be used instead of default timeout
 
-        :returns int or list[int] or dict: of value(s) returned by the modbus device
+        :returns: Value(s) returned by the modbus device (int, list[int] or dict)
 
         :raises ValueError: Arguments are out of range.
         :raises ModbusError: Modbus protocol error
@@ -607,11 +649,9 @@ class Modbus:
                                         f"is not in {DATA_RANGE}")
 
         # Serial timeout management
-        if 'timeout' in kwargs and kwargs['timeout'] != None: 
-            self.timeout = kwargs['timeout']
-        else:
-            # Not fine but does not increase significantly the execution time
-            self.timeout = self.default_timeout
+        timeout = kwargs.get('timeout')
+        # Not fine but does not increase significantly the execution time
+        self._set_serial_timeout(self.default_timeout if timeout is None else timeout)
         
         # Modbus frame construction
         tx_data = [device_addr, instr]
@@ -692,31 +732,16 @@ class Modbus:
         if hack == 'corrupt_crc': crc += 1
         tx_data.extend((crc & 0x00FF,crc >> 8))
 
-        # Bad parity hack:
-        if hack == 'bad_parity': 
-            self.parity = 'odd'
-
-        # Bad baudrate hack:
-        if hack == 'bad_baudrate': 
-            self.baudrate *= 2      # Double the baudrate
-
         # Serial overflow hack:
         if hack == 'serial_overflow': 
             for i in range(260):
                 tx_data.append(0xFF)
 
         # Send the frame
-        self._send_frame(tx_data)
-
-        # Restore parity in case of Bad parity hack:
-        if hack == 'bad_parity':
-            time.sleep(0.1)     # Sans ce delay la paritée est parfois restaurée avant l'envoie de la trame
-            self.parity = 'even'
-
-        # Restore baudrate in case of Bad bauderate hack:
-        if hack == 'bad_baudrate': 
-            time.sleep(0.1)  
-            self.baudrate /= 2  # Restore the baudrate
+        if hack in ['bad_parity', 'bad_baudrate']:
+            self._send_with_bad_setting(tx_data, hack)
+        else:
+            self._send_frame(tx_data)
 
         if device_addr == BROADCAST_ADDR: return 0      #No response expected
 
@@ -749,6 +774,22 @@ class Modbus:
         self.serial_link.write(data)
         self.feedback(Sent = data)
 
+    def _send_with_bad_setting(self, data, hack):
+        # The initial setting is always restored, even if the frame can not be sent
+        parity, baudrate = self.parity, self.baudrate
+        try:
+            if hack == 'bad_parity':
+                self.parity = 'odd' if parity == 'even' else 'even'
+            else:
+                self.baudrate = 2 * baudrate
+            self._send_frame(data)
+            time.sleep(0.1)     # Without this delay, the setting is sometimes restored before the frame is sent
+        finally:
+            if hack == 'bad_parity':
+                self.parity = parity
+            else:
+                self.baudrate = baudrate
+
     def _frame_check(self, device_addr, instr, rx_data):
         # CRC check
         # crc computation on the entire frame shall give 0
@@ -758,13 +799,13 @@ class Modbus:
         # Check that the received frame is from the requested device
         if rx_data[0] != device_addr:   # Not the expected device
             self.feedback(Event = "Unexpected_content", Received = rx_data)
-            raise InvalidResponseError("Modbus device address does not match"
+            raise InvalidResponseError("Modbus device address does not match. "
                             f"Expected: {device_addr}, Received: {rx_data[0]}")
 
         # Check that the returned instruction is consistent with the request
         if rx_data[1] & 0b1111111!= instr:
             self.feedback(Event = "Unexpected_content", Received = rx_data)
-            raise InvalidResponseError("Returned instruction does not match"
+            raise InvalidResponseError("Returned instruction does not match. "
                             f"Expected: {instr}, Received: {rx_data[1]}")
 
         # Check if the returned frame is an exception
@@ -801,7 +842,7 @@ class Modbus:
     def _decode_instr_5_6_16(self, rx_data : list, tx_data: list) -> None:
         if len(rx_data)!= 8:
             self.feedback(Event = "Frame_lenght_error", Received = rx_data)
-            raise InvalidResponseError("Frame lenght error :", len(rx_data))
+            raise InvalidResponseError(f"Frame lenght error: {len(rx_data)} bytes received")
         # Check the frame content conformity (shall be an echo)
         if rx_data[2:6] != tx_data[2:6]:
             self.feedback(Event = "Unexpected_content", Received = rx_data)
@@ -824,6 +865,9 @@ class Modbus:
         return((rx_data[4] << 8) + rx_data[5])
     
     def _decode_instr_11(self, rx_data : list) -> dict:
+        if len(rx_data) != 8:
+            self.feedback(Event = "Frame_lenght_error", Received = rx_data)
+            raise InvalidResponseError("Frame lenght error")
         self.feedback(Event = "Frame_OK", Received = rx_data)
         dict = {}
         dict["Status"] = (rx_data[2] << 8) + rx_data[3]
@@ -833,8 +877,12 @@ class Modbus:
     def _decode_instr_12(self, rx_data : list) -> dict:
         # According to the Modbus specification, Event count is not the number
         # of recorded event but the number of successful message completion
-        self.feedback(Event = "Frame_OK", Received = rx_data)
         byte_count = rx_data[2]
+        # Status, event count and message count are always present (6 bytes)
+        if byte_count < 6 or len(rx_data) != byte_count + 5:
+            self.feedback(Event = "Frame_lenght_error", Received = rx_data)
+            raise InvalidResponseError("Frame lenght error")
+        self.feedback(Event = "Frame_OK", Received = rx_data)
         nb_events = byte_count - 6
         dict = {}
         dict["Status"] = (rx_data[3] << 8) + rx_data[4]
@@ -845,6 +893,10 @@ class Modbus:
     
     def _decode_instr_17(self, rx_data : list) -> dict:
         byte_count = rx_data[2]
+        # The run indicator status is always present (1 byte)
+        if byte_count < 1 or len(rx_data) != byte_count + 5:
+            self.feedback(Event = "Frame_lenght_error", Received = rx_data)
+            raise InvalidResponseError("Frame lenght error")
         id_length = byte_count - 1
         if rx_data[byte_count + 2] == 0:
             run_indicator_status = "OFF"
@@ -867,7 +919,7 @@ class Modbus:
     def _decode_instr_22(self, rx_data : list, tx_data: list) -> None:
         if len(rx_data)!= 10:
             self.feedback(Event = "Frame_lenght_error", Received = rx_data)
-            raise InvalidResponseError("Frame lenght error :", len(rx_data))
+            raise InvalidResponseError(f"Frame lenght error: {len(rx_data)} bytes received")
         # Check the frame content conformity (shall be an echo)
         if rx_data[2:8] != tx_data[2:8]:
             self.feedback(Event = "Unexpected_content", Received = rx_data)
@@ -875,7 +927,7 @@ class Modbus:
         self.feedback(Event = "Frame_OK", Received = rx_data)
         return  
 
-    def _decode_instr_43(self, rx_data : list, idcode : int) -> list:
+    def _decode_instr_43(self, rx_data : list, idcode : int) -> dict:
         # MEI type = 14: Read device identification                     
         if rx_data[2] == 14:
             if len(rx_data) < 10:
@@ -893,6 +945,7 @@ class Modbus:
                 self.feedback(Event = "Unexpected_content", Received = rx_data)
                 raise InvalidResponseError("More follow byte value is invalid")
             if rx_data[5] == 0xFF:
+                self.feedback(Event = "Unexpected_content", Received = rx_data)
                 raise InvalidResponseError("More follow option is not supported")
             if rx_data[6] != 00:
                 self.feedback(Event = "Unexpected_content", Received = rx_data)
@@ -917,6 +970,8 @@ class Modbus:
                     object_dict[key] = object_value
             self.feedback(Event = "Frame_OK", Received = rx_data)
             return(object_dict)
+        self.feedback(Event = "Unexpected_content", Received = rx_data)
+        raise InvalidResponseError(f"Returned MEI type error. Expected: 14, Received: {rx_data[2]}")
     
     def _receive_frame(self, mode):
      # Receive the first bytes within timeout
@@ -966,7 +1021,6 @@ class Modbus:
                 for i in range(0, rx_data[7] if len(rx_data) > 7 else 0):
                     if len(rx_data) < index + 2:    # Truncated frame: rejected later by the CRC check
                         break
-                    #### ICI il y a un problème: Si les données n'arrivent pas assez vite on ne pourra pas lire le nombre d'octets attendu                    object_length = rx_data[index + 1]
                     object_length = rx_data[index + 1]
                     # Expected frame size is increased from object lenght + 2 bytes
                     rx_data.extend(list(self.serial_link.read(object_length + 2)))

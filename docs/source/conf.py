@@ -1,17 +1,5 @@
-# Added to allows to find the source files:
-import os
-import sys
-# Path working using local sphinx compilation
-#sys.path.append(os.path.abspath('C:/Python/PhoxModbus/phox_modbus/'))
-
-# Ajouter le dossier source pour que Sphinx trouve index.rst
-sys.path.insert(0, os.path.abspath("source"))
-
-# Path workin in all conditions (used for compilation on RTD servers)
-sys.path.insert(0, os.path.abspath('../../'))
-
-# Ajoute le dossier src à sys.path (uest for local compilation)
-sys.path.insert(0, os.path.abspath(os.path.join('..', 'src')))
+# The package shall be installed (pip install .[docs]), as Read the Docs does
+import importlib.metadata
 
 # Configuration file for the Sphinx documentation builder.
 #
@@ -24,12 +12,7 @@ sys.path.insert(0, os.path.abspath(os.path.join('..', 'src')))
 project = 'phox_modbus'
 copyright = '2025, PHOXENE'
 author = 'Aurélien PLANTIN'
-# Import de la version depuis le fichier projet
-# Bidouille APLAN
-#import sys
-sys.path.append("..")
-from src.phox_modbus.modbus import __version__
-release = __version__
+release = version = importlib.metadata.version("phox-modbus")     # Defined in pyproject.toml
 
 # -- General configuration ---------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#general-configuration
@@ -39,7 +22,7 @@ release = __version__
 extensions = ['sphinx.ext.autodoc']
 
 # Add any paths that contain templates here, relative to this directory.
-templates_path = ['_templates']
+templates_path = []
 
 # The suffix of source filenames.
 source_suffix = '.rst'
@@ -68,5 +51,5 @@ html_logo = 'https://www.phoxene.com/wp-content/uploads/2018/09/flash-strobe-man
 # Add any paths that contain custom static files (such as style sheets) here,
 # relative to this directory. They are copied after the builtin static files,
 # so a file named "default.css" will overwrite the builtin "default.css".
-html_static_path = ['_static']
+html_static_path = []
 

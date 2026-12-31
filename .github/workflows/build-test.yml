@@ -1,6 +1,12 @@
-name: Build & Publish to TestPyPI
+name: Test, build & publish to TestPyPI
 
-on: push
+# Tests and build at each push. Publication to TestPyPI only when the workflow
+# is started manually (Actions tab > Run workflow)
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
 
 jobs:
   build:
@@ -8,6 +14,7 @@ jobs:
 
   publish-to-testpypi:
     name: Publish to TestPyPI
+    if: github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: ubuntu-latest
     environment:

@@ -2,9 +2,6 @@
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
-[tool.setuptools.packages.find]
-where = ["src"]
-
 [project]
 name = "phox-modbus"
 version = "1.2.3dev0"
@@ -28,7 +25,7 @@ classifiers = [
 [project.optional-dependencies]
 # List of dependencies used for package developpement
 # Allows to install the package and all developpement dependencies using: pip install -e .[dev]
-dev = ["build", "twine", "sphinx", "sphinx-rtd-theme", "unittest"]
+dev = ["build", "twine", "sphinx", "sphinx-rtd-theme"]
 # List of dependencies used for building the documentation
 # Allows to install the package and all documentation dependencies using: pip install -e .[docs
 docs = [

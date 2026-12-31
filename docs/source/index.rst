@@ -5,7 +5,7 @@ PHOXENE's Modbus drivers documentation
 
 This module is a Python Modbus RTU on serial port driver
 
-It has been developped as Modbus layer for PHOXENE's devices that
+It has been developed as Modbus layer for PHOXENE's devices that
 implements a serial Modbus communication.
 
 It is mainly used by PHOXENE's applications or devices' drivers

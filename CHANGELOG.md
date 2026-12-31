@@ -1,9 +1,9 @@
 
 ## [1.2.3]
 - Minor corrections
-- Requiers Python >= 3.9
-- Remove oudated logs and information from the modbus.py file
-- Ajout du fichier CONTRIBUTING.md
+- Requires Python >= 3.9
+- Remove outdated logs and information from the modbus.py file
+- Add the CONTRIBUTING.md file
 - Add support for Modbus function 22 (Mask write register)
 - Fix an incomplete frame issue that occurs with long frames in fast mode
 - Fix the fallback to legacy mode for functions not supported in fast mode
@@ -11,6 +11,17 @@
 - report_server_id: "Server ID" is an int when the device returns an 8-bit ID (still a str for historical firmwares)
 - read_device_id: a truncated response raises InvalidResponseError instead of IndexError
 - write_registers: a value out of range raises ValueError instead of UnboundLocalError
+- timeout: a value set with the timeout property is now kept. It was replaced by the initial value at the next request
+- open: when no port is given, the last port used (or the one given to the constructor) is opened again
+- get_comm_event_counter, get_comm_event_log, report_server_id: a response with a wrong length raises InvalidResponseError
+- read_device_id: a response with an unexpected MEI type raises InvalidResponseError instead of returning None
+- query_data: a missing value raises TypeError instead of a misleading ValueError
+- bad_parity and bad_baudrate hacks: the initial setting is always restored, even if the request can not be sent
+- Correct the text of some error messages
+- modbus.__version__ is read from the installed package
+- Documentation: describe the timeout, mode and hack arguments, the feedback and the returned values
+- Tests that need a device are skipped unless the PHOX_MODBUS_TEST_PORT environment variable is defined
+- GitHub workflows: run the tests before each build, publish to TestPyPI only on request
 
 ## [1.2.2] - 2025-09-16
 - Correct an issue with GitHub sigstore

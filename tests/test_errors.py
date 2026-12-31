@@ -3,6 +3,9 @@
 
 """
 import unittest
+from unittest import mock
+
+import serial
 
 from phox_modbus import modbus
 
@@ -32,6 +35,96 @@ def link_with(frame):
 def with_crc(frame):
     crc = modbus._crc16(frame)
     return frame + [crc & 0xFF, crc >> 8]
+
+class TestResponses(unittest.TestCase):
+    """Correct CRC but inconsistent content: always an InvalidResponseError."""
+    def test_refused(self):
+        for name, frame in (("get_comm_event_counter", [1, 11, 0]), ("get_comm_event_counter", [1, 11, 0, 0, 0, 1, 0]),
+                            ("get_comm_event_log", [1, 12, 0]), ("get_comm_event_log", [1, 12, 2, 0, 0]),
+                            ("get_comm_event_log", [1, 12, 8, 0, 0, 0, 1, 0, 2]),
+                            ("report_server_id", [1, 17, 0]), ("report_server_id", [1, 17, 4, 65, 0xFF]),
+                            ("read_device_id", [1, 43, 13, 0, 0])):
+            for mode in ("fast", "legacy"):
+                with self.subTest(name = name, frame = frame, mode = mode):
+                    with self.assertRaises(modbus.InvalidResponseError):
+                        getattr(link_with(with_crc(frame)), name)(1, mode = mode)
+
+    def test_accepted(self):
+        for name, frame, expected in (
+                ("get_comm_event_counter", [1, 11, 0, 0, 1, 2], {"Status": 0, "Event count": 258}),
+                ("get_comm_event_log", [1, 12, 8, 0, 0, 0, 1, 0, 2, 64, 4],
+                 {"Status": 0, "Event count": 1, "Message count": 2, "Events": [64, 4]}),
+                ("get_comm_event_log", [1, 12, 6, 0, 0, 0, 1, 0, 2],
+                 {"Status": 0, "Event count": 1, "Message count": 2, "Events": []}),
+                ("report_server_id", [1, 17, 4, *b"Sx4", 0xFF], {"Server ID": "Sx4", "Run indicator status": "ON"}),
+                ("report_server_id", [1, 17, 2, 7, 0], {"Server ID": 7, "Run indicator status": "OFF"})):
+            with self.subTest(name = name, frame = frame):
+                self.assertEqual(getattr(link_with(with_crc(frame)), name)(1), expected)
+
+    def test_messages(self):
+        for frame, text in (([2, 6, 0, 0, 0, 1], "does not match. Expected: 1, Received: 2"),
+                            ([1, 6, 0, 0, 0, 1, 9], "Frame lenght error: 9 bytes received")):
+            with self.assertRaises(modbus.InvalidResponseError) as caught:
+                link = link_with([])
+                link.serial_link = BufferedSerial(with_crc(frame))
+                link.write_register(1, 0, 1, mode = "legacy")
+            self.assertIn(text, str(caught.exception))
+            self.assertIsNone(caught.exception.errno)
+
+class BufferedSerial(FakeSerial):
+    """All the frame is already received."""
+    in_waiting = property(lambda self: len(self.frame))
+
+class TestSettings(unittest.TestCase):
+    ANSWER = with_crc([1, 6, 0, 0, 0, 1])
+
+    def test_timeout(self):
+        link = link_with(3 * self.ANSWER)
+        link.timeout = 0.5
+        link.write_register(1, 0, 1)
+        self.assertEqual((link.timeout, link.serial_link.timeout), (0.5, 0.5))
+        link.write_register(1, 0, 1, timeout = 2)       # For this request only
+        self.assertEqual((link.timeout, link.serial_link.timeout), (0.5, 2))
+        link.write_register(1, 0, 1, timeout = None)
+        self.assertEqual(link.serial_link.timeout, 0.5)
+        with self.assertRaises(ValueError):
+            link.timeout = "1"
+        self.assertEqual(link.timeout, 0.5)
+
+    def test_open_again(self):
+        link = modbus.Modbus()
+        with mock.patch.object(serial.Serial, "open", autospec = True) as opened:
+            link.open("COM_A")
+            link.close()
+            link.open()
+            self.assertEqual((opened.call_count, link.serial_link.port), (2, "COM_A"))
+            link.open("COM_B")
+            self.assertEqual(link.serial_link.port, "COM_B")
+        with self.assertRaises(serial.SerialException):
+            modbus.Modbus().open()
+
+    def test_hacks_restore_settings(self):
+        for parity in ("even", "odd"):
+            for hack in ("bad_parity", "bad_baudrate"):
+                for failure in (None, serial.SerialException("port lost")):
+                    with self.subTest(parity = parity, hack = hack, failure = failure):
+                        link = modbus.Modbus(parity = parity, baudrate = 19200)
+                        used = []
+                        def send(data):
+                            used.append((link.parity, link.baudrate))
+                            raise failure or modbus.NoResponseError()
+                        with mock.patch.object(link, "_send_frame", send), self.assertRaises(IOError):
+                            link.write_register(1, 0, 1, hack = hack)
+                        self.assertNotEqual(used, [(parity, 19200)])
+                        self.assertEqual((link.parity, link.baudrate), (parity, 19200))
+                        self.assertIsInstance(link.baudrate, int)
+
+    def test_query_data_without_value(self):
+        with self.assertRaises(TypeError):
+            link_with([]).query_data(1)
+
+    def test_version(self):
+        self.assertIsInstance(modbus.__version__, str)
 
 class TestErrors(unittest.TestCase):
     OBJECTS = [0, 3, *b"ABC", 1, 2, *b"DE"]
