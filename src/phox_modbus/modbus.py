@@ -601,9 +601,9 @@ class Modbus:
             else:
                 if len(kwargs['data']) > MAX_WRITE_LENGTH:
                     raise ValueError(f"Data lenght > {MAX_WRITE_LENGTH}")
-                for word in kwargs['data']:
+                for i, word in enumerate(kwargs['data']):
                     if word not in DATA_RANGE:
-                        raise ValueError(f"data[{i}] = {word} that"
+                        raise ValueError(f"data[{i}] = {word} that "
                                         f"is not in {DATA_RANGE}")
 
         # Serial timeout management
@@ -878,6 +878,9 @@ class Modbus:
     def _decode_instr_43(self, rx_data : list, idcode : int) -> list:
         # MEI type = 14: Read device identification                     
         if rx_data[2] == 14:
+            if len(rx_data) < 10:
+                self.feedback(Event = "Frame_lenght_error", Received = rx_data)
+                raise InvalidResponseError("Frame lenght error")
             if rx_data[3] != idcode:
                 self.feedback(Event = "Unexpected_content", Received = rx_data)
                 raise InvalidResponseError("Returned idcode error")
@@ -898,6 +901,9 @@ class Modbus:
             object_position = 8                     # First object ID position in rx_data is on byte 8
             object_dict = {}
             for i in range(0, number_of_objects):
+                if len(rx_data) < object_position + 4:      # Object id, object length and CRC
+                    self.feedback(Event = "Frame_lenght_error", Received = rx_data)
+                    raise InvalidResponseError("Frame lenght error")
                 object_id = rx_data[object_position]
                 object_length = rx_data[object_position + 1]
                 object_value = rx_data[(object_position + 2):(object_position + 2 + object_length)]
@@ -956,7 +962,10 @@ class Modbus:
                 rx_data.extend(list(self.serial_link.read(5)))
                 expected_length += 5
                 index = 8                     # First object ID position in rx_data is on byte 8
-                for i in range(0, rx_data[7]):          # rx_data[7] is the number of objects in the frame
+                # rx_data[7] is the number of objects in the frame
+                for i in range(0, rx_data[7] if len(rx_data) > 7 else 0):
+                    if len(rx_data) < index + 2:    # Truncated frame: rejected later by the CRC check
+                        break
                     #### ICI il y a un problème: Si les données n'arrivent pas assez vite on ne pourra pas lire le nombre d'octets attendu                    object_length = rx_data[index + 1]
                     object_length = rx_data[index + 1]
                     # Expected frame size is increased from object lenght + 2 bytes
