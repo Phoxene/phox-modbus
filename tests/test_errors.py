@@ -11,6 +11,7 @@ from phox_modbus import modbus
 
 class FakeSerial:
     """Serial link that returns a given frame."""
+    port = "COM_TEST"
     in_waiting = 0
     timeout = 0.1
 
@@ -101,6 +102,51 @@ class TestResponses(unittest.TestCase):
         # The other diagnostic requests still report the absence of response
         with self.assertRaises(modbus.NoResponseError):
             link_with([]).restart_communication(1)
+
+class TestLog(unittest.TestCase):
+    KEY = 0x5AC3        # Not a real key
+
+    def log_of(self, link, function, *args, **kwargs):
+        with self.assertLogs("phox_modbus", "DEBUG") as logs:
+            try:
+                getattr(link, function)(*args, **kwargs)
+            except modbus.ModbusError:
+                pass
+        return [record.getMessage() for record in logs.records]
+
+    def test_frames(self):
+        link = link_with([1, 3, 2, 0, 100, 185, 175])
+        self.assertEqual(self.log_of(link, "read_register", 1, 0),
+                         ["COM_TEST Sent: 01 03 00 00 00 01 84 0A", "COM_TEST Frame_OK: 01 03 02 00 64 B9 AF"])
+        self.assertEqual(self.log_of(link_with([]), "read_register", 1, 0)[1], "COM_TEST No_response")
+        for state, value in (("ON", "FF 00"), ("OFF", "00 00")):
+            self.assertIn(value, self.log_of(link_with([]), "write_single_coil", 1, 0, state)[0])
+
+    def test_key_is_hidden(self):
+        echo = with_crc([1, 5, 0, 0, self.KEY >> 8, self.KEY & 0xFF])
+        secrets = [f"{byte:02X}" for byte in (self.KEY >> 8, self.KEY & 0xFF, echo[6], echo[7])]
+        for answer in (echo, echo[:7], echo[1:], echo[3:], echo + [0xFF], [9] + echo):
+            for mode in ("fast", "legacy"):
+                for hack in (None, "corrupt_crc", "add_one_byte", "add_two_bytes", "miss_one_byte"):
+                    link = link_with([])
+                    link.serial_link = BufferedSerial(answer)
+                    text = " ".join(self.log_of(link, "write_single_coil", 1, 0, "KEY", f_key = self.KEY, mode = mode, hack = hack))
+                    with self.subTest(answer = answer, mode = mode, hack = hack):
+                        self.assertIn("hidden", text)
+                        self.assertFalse(set(secrets) & set(text.replace(":", " ").split()), text)
+        # The refusal of the device is visible, and so are the next frames
+        link = link_with(with_crc([1, 0x85, 3]))
+        self.assertIn("01 85 03", self.log_of(link, "write_single_coil", 1, 0, "KEY", f_key = self.KEY)[1])
+        link.serial_link = FakeSerial([1, 3, 2, 0, 100, 185, 175])
+        self.assertIn("01 03 02 00 64", self.log_of(link, "read_register", 1, 0)[1])
+
+    def test_feedback_is_unchanged(self):
+        received = []
+        link = link_with([1, 3, 2, 0, 100, 185, 175])
+        link.register_feedback_handler(lambda **items: received.append(items))
+        link.read_register(1, 0)
+        self.assertEqual(received, [{"Sent": [1, 3, 0, 0, 0, 1, 132, 10]},
+                                    {"Event": "Frame_OK", "Received": [1, 3, 2, 0, 100, 185, 175]}])
 
 class BufferedSerial(FakeSerial):
     """All the frame is already received."""

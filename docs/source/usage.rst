@@ -128,3 +128,28 @@ A function can be registered to receive the sent and received frames, for debugg
     # Sent: [1, 3, 0, 0, 0, 1, 132, 10]
     # Event: Frame_OK
     # Received: [1, 3, 2, 0, 100, 185, 175]
+
+.. warning::
+    These frames are complete. If a key is sent to the device, do not write them in a file.
+
+Log the frames
+==============
+
+.. versionadded:: 1.3
+
+The frames and the events are also sent to the standard ``logging`` module of Python, by the ``phox_modbus`` logger
+at the DEBUG level. The keys are hidden. Nothing is displayed unless the logging is configured:
+
+.. code-block:: python
+
+    import logging
+
+    logging.basicConfig(filename="modbus.log", format="%(asctime)s %(message)s")
+    logging.getLogger("phox_modbus").setLevel(logging.DEBUG)
+
+    link.read_register(DEVICE, reg_addr=0)
+    # 2027-01-01 12:00:00,000 COM3 Sent: 01 03 00 00 00 01 84 0A
+    # 2027-01-01 12:00:00,012 COM3 Frame_OK: 01 03 02 00 64 B9 AF
+
+If your application already displays the DEBUG messages of all the modules, the messages of the driver are hidden with
+``logging.getLogger("phox_modbus").setLevel(logging.INFO)``.
