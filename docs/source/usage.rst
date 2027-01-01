@@ -73,6 +73,19 @@ More specific exceptions tell what happened:
     except serial.SerialException as exc:
         print(f"Serial port error: {exc}")
 
+The attributes of the exception give the address of the device, the Modbus function and the exception code
+sent by the device:
+
+.. code-block:: python
+
+    try:
+        link.write_register(DEVICE, reg_addr=10, value=1500)
+    except modbus.SlaveExceptionError as exc:
+        if exc.exception_code == 6:
+            print(f"Device {exc.device_addr} is busy, try again later")
+        else:
+            raise
+
 A ``ValueError`` is raised, and nothing is sent, if an argument is out of range.
 
 All the exceptions are described in :ref:`exceptions`.

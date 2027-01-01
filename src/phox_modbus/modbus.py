@@ -105,7 +105,19 @@ def _crc16(frame : list):
     return(crc)
 
 class ModbusError(IOError):
-    """Exception raised in case of Modbus communication error."""
+    """Exception raised in case of Modbus communication error.
+
+    :ivar device_addr: Modbus address given in the request, or None if unknown (int or None).
+    :ivar function: Modbus function of the request, or None if unknown (int or None).
+    :ivar exception_code: Exception code sent by the device, or None if the error
+                          is not an exception sent by the device (int or None).
+
+    .. versionadded:: 1.3
+        device_addr, function and exception_code.
+    """
+    device_addr = None
+    function = None
+    exception_code = None
 
 class SlaveExceptionError(ModbusError):
     """Exceptions that the Modbus device reports."""
@@ -600,7 +612,16 @@ class Modbus:
         """        
         return(self._request(device_addr = device_addr, instr = 17, **kwargs))
 
-    def _request(self, device_addr: int, instr: int,
+    def _request(self, device_addr: int, instr: int, **kwargs):
+        """Process a request and complete the Modbus errors with its address and its function."""
+        try:
+            return self._process_request(device_addr, instr, **kwargs)
+        except ModbusError as exc:
+            exc.device_addr = device_addr
+            exc.function = instr
+            raise
+
+    def _process_request(self, device_addr: int, instr: int,
                  mode: str = 'fast', hack: str = None, **kwargs) -> list:
         """Modbus general request function
         Supported Modbus functions:
@@ -857,15 +878,14 @@ class Modbus:
             self.feedback(Event = "Modbus Exception", Received = rx_data)
             # Illegal request Modbus exceptions (legal exception's codes)
             if rx_data[2] in [1, 2, 3]:     
-                raise IllegalRequestError(f"{exceptions_dict[rx_data[2]]}")
-            # Other legals Modbus exception's codes
-            if rx_data[2] in [4, 5, 6, 7, 8, 9, 10]:
-                exception_str = exceptions_dict[rx_data[2]]
-            # Illegals Modbus exception's codes
+                error = IllegalRequestError(f"{exceptions_dict[rx_data[2]]}")
+            # Other legal exception's codes, or illegal one
             else:
-                exception_str = "Illegal exception code"
-            raise SlaveExceptionError(f"Receive Modbus Exception code "
-                                      f"{rx_data[2]}: {exception_str}")
+                exception_str = exceptions_dict.get(rx_data[2], "Illegal exception code")
+                error = SlaveExceptionError(f"Receive Modbus Exception code "
+                                            f"{rx_data[2]}: {exception_str}")
+            error.exception_code = rx_data[2]
+            raise error
 
     def _decode_instr_3_4(self, rx_data : list, nb_reg: int) -> list:
         # Check the frame length conformity

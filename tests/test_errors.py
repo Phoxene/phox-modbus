@@ -71,6 +71,22 @@ class TestResponses(unittest.TestCase):
             self.assertIn(text, str(caught.exception))
             self.assertIsNone(caught.exception.errno)
 
+    def test_error_attributes(self):
+        """The errors give the address, the function and the exception code of the device."""
+        for code in range(1, 13):
+            kind = modbus.IllegalRequestError if code <= 3 else modbus.SlaveExceptionError
+            with self.subTest(code = code), self.assertRaises(kind) as caught:
+                link_with(with_crc([7, 0x83, code])).read_register(7, 0)
+            self.assertEqual((caught.exception.device_addr, caught.exception.function, caught.exception.exception_code),
+                             (7, 3, code))
+        self.assertIn("12: Illegal exception code", str(caught.exception))
+        for frame, kind in (([], modbus.NoResponseError), ([7, 3, 2, 0, 1, 0, 0], modbus.InvalidResponseError)):
+            with self.assertRaises(kind) as caught:
+                link_with(frame).read_register(7, 0)
+            self.assertEqual((caught.exception.device_addr, caught.exception.function, caught.exception.exception_code),
+                             (7, 3, None))
+        self.assertIsNone(modbus.ModbusError("text").function)
+
     def test_force_listen_only(self):
         """No response is the normal case, the other errors are still reported."""
         for mode in ("fast", "legacy"):

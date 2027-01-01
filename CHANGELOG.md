@@ -1,4 +1,7 @@
 
+## [1.3.0]
+- ModbusError: add the device_addr, function and exception_code attributes
+
 ## [1.2.3] - 2027-01-01
 - Minor corrections
 - Requires Python >= 3.9. Tested with Python 3.9 to 3.15
