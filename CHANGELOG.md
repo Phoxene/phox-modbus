@@ -1,5 +1,5 @@
 
-## [1.2.3]
+## [1.2.3] - 2027-01-01
 - Minor corrections
 - Requires Python >= 3.9. Tested with Python 3.9 to 3.15
 - Remove outdated logs and information from the modbus.py file
