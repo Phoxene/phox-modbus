@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "phox-modbus"
-version = "2.0.0dev0"
+version = "2.0.0"
 license = "MIT"
 authors = [{ name="Aurelien PLANTIN", email="a.plantin@phoxene.com"}]
 dependencies = ["pyserial>=3.5"]
