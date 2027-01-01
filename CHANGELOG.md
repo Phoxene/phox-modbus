@@ -15,6 +15,7 @@
 - open: when no port is given, the last port used (or the one given to the constructor) is opened again
 - get_comm_event_counter, get_comm_event_log, report_server_id: a response with a wrong length raises InvalidResponseError
 - read_device_id: a response with an unexpected MEI type raises InvalidResponseError instead of returning None
+- force_listen_only: NoResponseError is no longer raised when the device does not answer, as the Modbus standard requires
 - query_data: a missing value raises TypeError instead of a misleading ValueError
 - bad_parity and bad_baudrate hacks: the initial setting is always restored, even if the request can not be sent
 - Correct the text of some error messages

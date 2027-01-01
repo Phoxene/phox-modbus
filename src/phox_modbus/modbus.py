@@ -411,6 +411,12 @@ class Modbus:
     def restart_communication(self, device_addr: int, **kwargs) -> None:
         """Implements Modbus function 08 > Sub-function 01: Restart communication.
 
+        This is the only request that ends the listen only mode (see force_listen_only).
+
+        .. note::
+            According to the Modbus standard, a device in listen only mode restarts
+            but does not answer: NoResponseError is raised in this case.
+
         :param device_addr: Modbus slave address of the device (1 to 247).
 
         :raises ValueError: Arguments are out of range.
@@ -445,21 +451,23 @@ class Modbus:
         The device stops answering until its communication is restarted (see restart_communication).
 
         .. note::
-            According to the Modbus standard, the device does not answer this request.
-            NoResponseError is then raised even if the request has been received:
-            this exception shall be caught and ignored.
+            According to the Modbus standard, the device does not answer this request:
+            the absence of response is not an error and NoResponseError is not raised.
+            As a consequence, a device that is missing or disconnected is not detected.
 
         :param device_addr: Modbus slave address of the device (1 to 247).
 
         :raises ValueError: Arguments are out of range.
-        :raises NoResponseError: Normal case, see the note.
-        :raises ModbusError: Modbus protocol error
-                            or the device answers with an exception.
+        :raises ModbusError: The device answers with an exception (sub-function not supported
+                             for example) or with an invalid response.
         :raises serial.SerialException: Serial port is missing, busy,
                                         or can not be configured.
         """   
-        self._request(device_addr = device_addr,
-                             instr = 8, subfunction = 4, **kwargs)
+        try:
+            self._request(device_addr = device_addr,
+                                 instr = 8, subfunction = 4, **kwargs)
+        except NoResponseError:
+            pass        # Normal case: the device does not answer
 
     def diag_read(self, device_addr: int, subfunction: int, **kwargs) -> int:
         """Implements Modbus function 08 > Sub-functions 11 to 18: Return counters.

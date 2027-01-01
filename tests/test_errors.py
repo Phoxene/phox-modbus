@@ -71,6 +71,21 @@ class TestResponses(unittest.TestCase):
             self.assertIn(text, str(caught.exception))
             self.assertIsNone(caught.exception.errno)
 
+    def test_force_listen_only(self):
+        """No response is the normal case, the other errors are still reported."""
+        for mode in ("fast", "legacy"):
+            with self.subTest(mode = mode):
+                self.assertIsNone(link_with([]).force_listen_only(1, mode = mode))
+                # Device that answers anyway
+                self.assertIsNone(link_with(with_crc([1, 8, 0, 4, 0, 0])).force_listen_only(1))
+                with self.assertRaises(modbus.IllegalRequestError):
+                    link_with(with_crc([1, 0x88, 1])).force_listen_only(1, mode = mode)
+                with self.assertRaises(modbus.InvalidResponseError):
+                    link_with([1, 0x88, 1, 0, 0]).force_listen_only(1, mode = mode)
+        # The other diagnostic requests still report the absence of response
+        with self.assertRaises(modbus.NoResponseError):
+            link_with([]).restart_communication(1)
+
 class BufferedSerial(FakeSerial):
     """All the frame is already received."""
     in_waiting = property(lambda self: len(self.frame))
