@@ -10,7 +10,7 @@ import importlib.metadata
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#project-information
 
 project = 'phox_modbus'
-copyright = '2025, PHOXENE'
+copyright = '2023-2027, PHOXENE'
 author = 'Aurélien PLANTIN'
 release = version = importlib.metadata.version("phox-modbus")     # Defined in pyproject.toml
 

@@ -10,17 +10,42 @@ Modbus class
     :show-inheritance:
     :member-order: bysource
 
+.. _exceptions:
+
 Exceptions
 ==========
-.. autoclass:: phox_modbus.modbus.ModbusError
-.. autoclass:: phox_modbus.modbus.SlaveExceptionError
-.. autoclass:: phox_modbus.modbus.IllegalRequestError
-.. autoclass:: phox_modbus.modbus.MasterReportedError
-.. autoclass:: phox_modbus.modbus.NoResponseError
-.. autoclass:: phox_modbus.modbus.InvalidResponseError
 
-Exceptions inherited from pyserial
-----------------------------------
+All the Modbus exceptions inherit from ``ModbusError``::
+
+    OSError (also named IOError)
+    |-- ModbusError
+    |   |-- SlaveExceptionError             The device answers with an exception
+    |   |   `-- IllegalRequestError         ... illegal function, address or value
+    |   `-- MasterReportedError             The driver detects an error
+    |       |-- NoResponseError
+    |       `-- InvalidResponseError
+    `-- serial.SerialException              Serial port errors, from pySerial
+        |-- serial.PortNotOpenError
+        `-- serial.SerialTimeoutException
+
+.. autoclass:: phox_modbus.modbus.ModbusError
+    :show-inheritance:
+.. autoclass:: phox_modbus.modbus.SlaveExceptionError
+    :show-inheritance:
+.. autoclass:: phox_modbus.modbus.IllegalRequestError
+    :show-inheritance:
+.. autoclass:: phox_modbus.modbus.MasterReportedError
+    :show-inheritance:
+.. autoclass:: phox_modbus.modbus.NoResponseError
+    :show-inheritance:
+.. autoclass:: phox_modbus.modbus.InvalidResponseError
+    :show-inheritance:
+
+Exceptions raised by pySerial
+-----------------------------
 .. autoclass:: serial.SerialException
+    :show-inheritance:
 .. autoclass:: serial.PortNotOpenError
+    :show-inheritance:
 .. autoclass:: serial.SerialTimeoutException
+    :show-inheritance:

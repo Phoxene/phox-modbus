@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Lister les ports COM disponibles et proposer une sélection dans le terminal.
-Dépendance : pyserial (`pip install pyserial`)
+List the available serial ports and ask for a selection in the terminal.
+Dependency: pyserial (`pip install pyserial`)
 """
 
 from typing import Optional
@@ -10,51 +10,51 @@ from serial.tools import list_ports
 
 
 def list_serial_ports():
-    """Renvoie la liste d'objets list_ports_common.ListPortInfo"""
+    """Return a list of list_ports_common.ListPortInfo objects"""
     return list(list_ports.comports())
 
 
 def pretty_print_ports(ports):
     if not ports:
-        print("Aucun port série détecté.")
+        print("No serial port found.")
         return
-    print("Ports série détectés :")
+    print("Available serial ports:")
     for i, p in enumerate(ports, start=1):
-        # p.device : nom du port (ex: COM3 ou /dev/ttyUSB0)
-        # p.description, p.hwid : info supplémentaires
+        # p.device: port name (COM3 or /dev/ttyUSB0 for example)
+        # p.description, p.hwid: additional information
         print(f"  [{i}] {p.device}\t- {p.description}\t({p.hwid})")
 
 
 def ask_user_choice(ports) -> Optional[str]:
     """
-    Demande à l'utilisateur de choisir un port et renvoie p.device (str),
-    ou None si annulation / pas de choix.
+    Ask the user to choose a port. Return p.device (str),
+    or None if nothing is chosen.
     """
     if not ports:
         return None
 
     if len(ports) == 1:
-        # Si un seul port, proposer de l'utiliser directement
+        # Only one port: offer to use it
         only = ports[0].device
-        ans = input(f"Un seul port trouvé ({only}). L'utiliser ? [Y/n] ").strip().lower()
-        if ans in ("", "y", "yes", "o", "oui"):
+        ans = input(f"Only one port found ({only}). Use it? [Y/n] ").strip().lower()
+        if ans in ("", "y", "yes"):
             return only
         return None
 
     while True:
-        s = input("Sélectionnez un port en tapant son numéro (ou 'q' pour quitter) : ").strip()
+        s = input("Type the number of a port (or 'q' to quit): ").strip()
         if s.lower() in ("q", "quit", "exit"):
             return None
         if not s:
-            print("Entrez un numéro ou 'q'.")
+            print("Type a number or 'q'.")
             continue
         if not s.isdigit():
-            print("Entrée invalide : tapez un numéro.")
+            print("Invalid input: type a number.")
             continue
         n = int(s)
         if 1 <= n <= len(ports):
             return ports[n - 1].device
-        print(f"Numéro hors plage (1..{len(ports)}).")
+        print(f"Number out of range (1..{len(ports)}).")
 
 
 def select_com_port() -> Optional[str]:
@@ -62,9 +62,9 @@ def select_com_port() -> Optional[str]:
     pretty_print_ports(ports)
     chosen = ask_user_choice(ports)
     if chosen:
-        print(f"Port sélectionné : {chosen}")
+        print(f"Selected port: {chosen}")
     else:
-        print("Aucun port sélectionné.")
+        print("No port selected.")
     return chosen
 
 

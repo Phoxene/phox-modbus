@@ -1,23 +1,32 @@
-## 🧩 Style de code
+# Contributing
 
-- Respecter [PEP 8](https://peps.python.org/pep-0008/) pour le style général (indentation, nommage, etc.).
-- Ajouter des annotations de type conformes à [PEP 484](https://peps.python.org/pep-0484/).
+## Code style
 
-## 📚 Docstrings
+- Follow [PEP 8](https://peps.python.org/pep-0008/) for the general style (indentation, naming, etc.).
+- Add type annotations that comply with [PEP 484](https://peps.python.org/pep-0484/).
 
-- Chaque module, classe, méthode et fonction **publique** doit avoir une docstring conforme à [PEP 257](https://peps.python.org/pep-0257/).
-- Les docstrings doivent être écrites au **format reStructuredText (reST)**, compris nativement par Sphinx `autodoc`.
-- Exemple :
+## Docstrings
+
+- Each **public** module, class, method and function shall have a docstring that complies with [PEP 257](https://peps.python.org/pep-0257/).
+- Docstrings shall be written in English, in **reStructuredText (reST)**, the native format of Sphinx `autodoc`.
+- Example:
 ```python
 def add(a: int, b: int) -> int:
     """
-    Additionne deux entiers.
+    Add two integers.
 
-    :param a: Le premier entier.
-    :type a: int
-    :param b: Le second entier.
-    :type b: int
-    :return: La somme des deux entiers.
+    :param a: First integer.
+    :param b: Second integer.
+
+    :returns: Sum of the two integers.
     :rtype: int
     """
     return a + b
+```
+
+## Tests
+
+The tests do not need any device, and never open a serial port by default:
+```shell
+python -m unittest discover -s tests -t .
+```

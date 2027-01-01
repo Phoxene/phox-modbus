@@ -1,0 +1,117 @@
+===========
+Quick start
+===========
+
+Read registers
+==============
+
+.. code-block:: python
+
+    from phox_modbus import modbus
+
+    DEVICE = 1                              # Modbus address of the device
+
+    link = modbus.Modbus(port="COM3")       # On Linux: "/dev/ttyUSB0" for example
+    try:
+        values = link.read_registers(DEVICE, reg_addr=0, nb_reg=4)
+        print(values)                       # List of 4 integers (0 to 65535)
+    except modbus.ModbusError as exc:
+        print(f"Modbus error: {exc}")
+    finally:
+        link.close()
+
+The link is opened at 19200 bauds with an even parity by default. Other settings can be given:
+
+.. code-block:: python
+
+    link = modbus.Modbus(port="COM3", baudrate=9600, parity="odd", timeout=0.5)
+
+Write registers
+===============
+
+.. warning::
+    These requests modify the device. Check the addresses and the values
+    in the documentation of your device before using them.
+
+.. code-block:: python
+
+    # One register
+    link.write_register(DEVICE, reg_addr=10, value=1500)
+
+    # Several consecutive registers: 10, 11 and 12
+    link.write_registers(DEVICE, reg_addr=10, values=[1500, 200, 0])
+
+    # One coil
+    link.write_single_coil(DEVICE, coil_addr=3, state="ON")
+
+    # Some bits of a register: bit 0 is set to 1, bit 1 to 0, the others are not modified
+    link.mask_write_register(DEVICE, reg_addr=10, and_mask=0xFFFC, or_mask=0x0001)
+
+These functions return nothing. An exception is raised if the device does not confirm the request.
+
+Not all the devices support the function 22 (mask write register).
+Those that do not support it answer with an IllegalRequestError.
+
+Handle the errors
+=================
+
+Catching ``ModbusError`` is enough for all the Modbus errors.
+More specific exceptions tell what happened:
+
+.. code-block:: python
+
+    import serial
+
+    try:
+        value = link.read_register(DEVICE, reg_addr=0)
+    except modbus.NoResponseError:
+        print("No answer: check the wiring, the address, the baudrate and the parity")
+    except modbus.InvalidResponseError as exc:
+        print(f"Corrupted or unexpected answer: {exc}")
+    except modbus.SlaveExceptionError as exc:
+        print(f"The device refuses the request: {exc}")
+    except serial.SerialException as exc:
+        print(f"Serial port error: {exc}")
+
+A ``ValueError`` is raised, and nothing is sent, if an argument is out of range.
+
+All the exceptions are described in :ref:`exceptions`.
+
+Identify a device
+=================
+
+.. code-block:: python
+
+    print(link.report_server_id(DEVICE))
+    # {'Server ID': 12, 'Run indicator status': 'ON'}
+
+    print(link.read_device_id(DEVICE))
+    # {'VendorName': 'PHOXENE', 'ProductCode': '...', 'MajorMinorRevision': '...'}
+
+Read and clear the communication counters
+=========================================
+
+.. code-block:: python
+
+    messages = link.diag_read(DEVICE, subfunction=11)       # Messages seen on the bus
+    crc_errors = link.diag_read(DEVICE, subfunction=12)     # CRC errors
+    print(messages, crc_errors)
+
+    link.diag_read(DEVICE, subfunction=10)                  # Clear all the counters
+
+Display the frames
+==================
+
+A function can be registered to receive the sent and received frames, for debugging:
+
+.. code-block:: python
+
+    def show(**kwargs):
+        for name, content in kwargs.items():
+            print(f"{name}: {content}")
+
+    link.register_feedback_handler(show)
+    link.read_register(DEVICE, reg_addr=0)
+    # Sent: [1, 3, 0, 0, 0, 1, 132, 10]
+    # Event: Frame_OK
+    # Received: [1, 3, 2, 0, 100, 185, 175]

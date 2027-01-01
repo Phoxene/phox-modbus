@@ -2,27 +2,27 @@
 """ Python driver for Modbus RTU on serial port.
 
 Usage:
-    This driver has been developed as Modbus layer for
-    Phoxene's devices that implements a serial Modbus communication.
+    This driver has been developed as the Modbus layer for
+    PHOXENE devices that implement a serial Modbus communication.
     
-    It is mainly used by Phoxene's applications or device drivers
+    It is mainly used by PHOXENE applications and device drivers.
 
-Modbus protocole violations:
-    - By defaut, the driver use frame lenght prediction instead of T1.5 timeout.
+Modbus protocol violations:
+    - By default, the driver uses frame length prediction instead of the T1.5 timeout.
         -> can be skipped by adding kwarg mode = "legacy" to the modbus requests.
     - If some extra data is received during the T3.5 timeout:
         - the timeout is restarted
         - a feedback event is generated
-        - the frame is processed while Modbus protocole says it shall not be.
+        - the frame is processed while the Modbus protocol says it shall not be.
 
 
 Exceptions handling:
-    Function involving serial communication can raises following exceptions:
-        serial.SerialExeption(IOError): 
+    Functions involving serial communication can raise the following exceptions:
+        serial.SerialException(IOError): 
                 Base class for serial port related exceptions
         serial.SerialTimeoutException(SerialException):
-                Write timeouts case an exception
-        Serial.PortNotOpenError(SerialException): 
+                Write timeout
+        serial.PortNotOpenError(SerialException): 
                 Port is not open
 
     ModbusError(IOError) is the base exception for:
@@ -36,7 +36,7 @@ Exceptions handling:
         NoResponseError(MasterReportedError):
                 No response from the slave.
         InvalidResponseError(MasterReportedError):
-                The response does not fulfill the Modbus standad.
+                The response does not fulfill the Modbus standard.
 """
 
 import time
@@ -75,7 +75,7 @@ objects_id_dict = {
 }
 
 def _word2bytes(value: int) -> list:
-    """Split a word into a list of bytes, little endian.
+    """Split a word into a list of bytes, big endian.
     
     Args:
         value: 16bits word.
@@ -127,8 +127,11 @@ class InvalidResponseError(MasterReportedError):
 
 class Modbus:
     """Modbus class:
-    Open a serial based modbus link.
+    Open a serial based Modbus link.
     Give standard methods for Modbus functions.
+
+    One request is processed at a time: the same link shall not be used
+    by several threads simultaneously.
     
     .. note::
         A feedback (sent and received frames...) is provided by registering
@@ -146,10 +149,10 @@ class Modbus:
     :param port: Serial port name or None (default). If a name is given, the port is opened immediately.
     :param baudrate: Serial link baudrate. Default is 19200.
     :param timeout: Read timeout in seconds. Default is 0.1s.
-    :param parity: Serial link parity. Possible values are 'even' (default) or 'odd'
-    :param max_serial_latency: Shall be set to the maximum expected serial latency of the system
-                               Default is 0.001s
-                               Increase this parameter if pieces of frame are lost in legacy mode
+    :param parity: Serial link parity. Possible values are 'even' (default) or 'odd'.
+    :param max_serial_latency: Maximum expected serial latency of the system, in seconds.
+                               Default is 0.001s.
+                               Increase it if pieces of frames are lost in legacy mode.
     """
     def __init__(self, 
                  port: str = None, 
@@ -166,7 +169,7 @@ class Modbus:
         self.max_serial_latency = max_serial_latency
         self.default_timeout = timeout
         self.parity = parity
-        self.init_baudrate = baudrate   # Used to restor default baudrate
+        self.init_baudrate = baudrate   # Used to restore default baudrate
         self.baudrate = baudrate
 
         # Assign to the feedback handler an empty function that accept kwargs
@@ -219,7 +222,7 @@ class Modbus:
 
     @property
     def is_open(self):
-        """Get the modbus link state."""
+        """True if the serial port is open."""
         return(self.serial_link.is_open)
 
     def register_feedback_handler(self, handler) -> None:
@@ -267,7 +270,7 @@ class Modbus:
                        ) -> list:
         """Implements Modbus function 03: Read holding registers.
 
-        :param device_addr: Modbus slave address of the device (0 to 247).
+        :param device_addr: Modbus slave address of the device (1 to 247).
         :param reg_addr: Starting address (0x0000 to 0xFFFF).
         :param nb_reg: Quantity of registers to read (1 to 125).
 
@@ -288,10 +291,10 @@ class Modbus:
                        reg_addr: int,
                        **kwargs
                        ) -> int:
-        """Implements Modbus function 03: Read holding registers.
+        """Implements Modbus function 03: Read holding registers, for a single register.
 
-        :param device_addr: Modbus slave address of the device (0 to 247).
-        :param reg_addr: Starting address (0x0000 to 0xFFFF).
+        :param device_addr: Modbus slave address of the device (1 to 247).
+        :param reg_addr: Register address (0x0000 to 0xFFFF).
 
         :returns: Register's value.
         :rtype: int
@@ -312,9 +315,10 @@ class Modbus:
                           f_key = None,
                           **kwargs
                           ) -> None:
-        """Implements Modbus function 05 Write single coil.
+        """Implements Modbus function 05: Force single coil.
 
-        :param device_addr: Modbus slave address of the device (0 to 247).
+        :param device_addr: Modbus slave address of the device (1 to 247), or 0 to address
+                            all the devices (broadcast: no answer is expected).
         :param coil_addr: Coil's address (0x0000 to 0xFFFF).
         :param state: 'ON', 'OFF' or 'KEY' (PHOXENE devices only: sends the value of f_key).
         :param f_key: Value to send (0x0000 to 0xFFFF) when state is 'KEY'. Ignored otherwise.
@@ -341,8 +345,9 @@ class Modbus:
                        ) -> None:       
         """Implements Modbus function 06: Preset single register.
 
-        :param device_addr: Modbus slave address of the device (0 to 247).
-        :param reg_addr: Starting address (0x0000 to 0xFFFF).
+        :param device_addr: Modbus slave address of the device (1 to 247), or 0 to address
+                            all the devices (broadcast: no answer is expected).
+        :param reg_addr: Register address (0x0000 to 0xFFFF).
         :param value: Value to write (0x0000 to 0xFFFF).
         
         :raises ValueError: Arguments are out of range.
@@ -363,10 +368,18 @@ class Modbus:
                        ) -> None:       
         """Implements Modbus function 22: Mask write register.
 
-        :param device_addr: Modbus slave address of the device (0 to 247).
-        :param reg_addr: Starting address (0x0000 to 0xFFFF).
-        :param and_mask: AND mask of the value to write (0x0000 to 0xFFFF).
-        :param or_mask: OR mask of the value to write (0x0000 to 0xFFFF).
+        Modifies some bits of a register without changing the other ones. The device computes:
+
+        ``new value = (current value AND and_mask) OR (or_mask AND (NOT and_mask))``
+
+        In and_mask, set to 1 the bits to keep and to 0 the bits to modify.
+        In or_mask, give the new value of the bits to modify.
+
+        :param device_addr: Modbus slave address of the device (1 to 247), or 0 to address
+                            all the devices (broadcast: no answer is expected).
+        :param reg_addr: Register address (0x0000 to 0xFFFF).
+        :param and_mask: Bits to keep (0x0000 to 0xFFFF).
+        :param or_mask: New value of the other bits (0x0000 to 0xFFFF).
 
         :raises ValueError: Arguments are out of range.
         :raises ModbusError: Modbus protocol error
@@ -380,10 +393,10 @@ class Modbus:
     def query_data(self, device_addr: int, value: int, **kwargs) -> int:
         """Implements Modbus function 08 > Sub-function 00: Query data.
 
-        :param device_addr: Modbus slave address of the device (0 to 247).
-        :param value: Value to query (0x0000 to 0xFFFF).
+        :param device_addr: Modbus slave address of the device (1 to 247).
+        :param value: Value to send (0x0000 to 0xFFFF).
 
-        :returns: The query data returned value.
+        :returns: The value returned by the device, that shall be the same as the one sent.
         :rtype: int
 
         :raises ValueError: Arguments are out of range.
@@ -396,8 +409,11 @@ class Modbus:
                               subfunction = 0, value = value, **kwargs))
 
     def restart_communication(self, device_addr: int, **kwargs) -> None:
-        """Implements Modbus function 08 > Sub-function 01: Restart communication
-        
+        """Implements Modbus function 08 > Sub-function 01: Restart communication.
+
+        :param device_addr: Modbus slave address of the device (1 to 247).
+
+        :raises ValueError: Arguments are out of range.
         :raises ModbusError: Modbus protocol error
                             or the device answers with an exception.
         :raises serial.SerialException: Serial port is missing, busy,
@@ -407,11 +423,14 @@ class Modbus:
                              instr = 8, subfunction = 1, **kwargs)
 
     def return_diag_register(self, device_addr: int, **kwargs) -> int:
-        """Implements Modbus function 08 > Sub-functions 02: Return diag register.
+        """Implements Modbus function 08 > Sub-function 02: Return diagnostic register.
 
-        :returns: Status
+        :param device_addr: Modbus slave address of the device (1 to 247).
+
+        :returns: Content of the diagnostic register. Its meaning depends on the device.
         :rtype: int
         
+        :raises ValueError: Arguments are out of range.
         :raises ModbusError: Modbus protocol error
                             or the device answers with an exception.
         :raises serial.SerialException: Serial port is missing, busy,
@@ -421,8 +440,19 @@ class Modbus:
                              instr = 8, subfunction = 2, **kwargs)
 
     def force_listen_only(self, device_addr: int, **kwargs) -> None:
-        """Implements Modbus function 08 > Sub-function 04: Force listen only
-        
+        """Implements Modbus function 08 > Sub-function 04: Force listen only.
+
+        The device stops answering until its communication is restarted (see restart_communication).
+
+        .. note::
+            According to the Modbus standard, the device does not answer this request.
+            NoResponseError is then raised even if the request has been received:
+            this exception shall be caught and ignored.
+
+        :param device_addr: Modbus slave address of the device (1 to 247).
+
+        :raises ValueError: Arguments are out of range.
+        :raises NoResponseError: Normal case, see the note.
         :raises ModbusError: Modbus protocol error
                             or the device answers with an exception.
         :raises serial.SerialException: Serial port is missing, busy,
@@ -434,12 +464,13 @@ class Modbus:
     def diag_read(self, device_addr: int, subfunction: int, **kwargs) -> int:
         """Implements Modbus function 08 > Sub-functions 11 to 18: Return counters.
         
-        :param device_addr: Modbus slave address of the device (0 to 247).
+        :param device_addr: Modbus slave address of the device (1 to 247).
         :param subfunction: Sub-function (11 to 18). The other diagnostic sub-functions are
                             accepted too, including 1 (restart communication)
-                            and 10 (clear counters), that modify the state of the device.
+                            and 10 (clear counters and diagnostic register),
+                            that modify the state of the device.
 
-        :returns: The requested counter value.
+        :returns: The requested counter value. For sub-function 10, the value sent back by the device.
         :rtype: int
 
         :raises ValueError: Arguments are out of range.
@@ -452,8 +483,11 @@ class Modbus:
                              instr = 8, subfunction = subfunction, **kwargs)
 
     def clear_overrun(self, device_addr: int, **kwargs) -> None:
-        """Implements Modbus function 08 > Sub-functions 20: Clear overrun
-        
+        """Implements Modbus function 08 > Sub-function 20: Clear overrun counter and flag.
+
+        :param device_addr: Modbus slave address of the device (1 to 247).
+
+        :raises ValueError: Arguments are out of range.
         :raises ModbusError: Modbus protocol error
                             or the device answers with an exception.
         :raises serial.SerialException: Serial port is missing, busy,
@@ -470,9 +504,9 @@ class Modbus:
                         ) -> None:          
         """Implements Modbus function 16: Write multiple registers.
         
-        :param device_addr: Modbus slave address of the device (0 to 247).
+        :param device_addr: Modbus slave address of the device (1 to 247).
         :param reg_addr: First register's address (0x0000 to 0xFFFF).
-        :param values: list of words (0x0000 to 0xFFFF) to write (max 123 words).
+        :param values: List of values to write (0x0000 to 0xFFFF, 123 values max).
 
         :raises ValueError: Arguments are out of range.
         :raises ModbusError: Modbus protocol error
@@ -484,12 +518,14 @@ class Modbus:
                               reg_addr = reg_addr, data = values, **kwargs))
     
     def read_device_id(self, device_addr: int, idcode = 1, object_id = 0, **kwargs) -> dict:
-        """Implements Modbus function 43 > MEI 14: Read device id.
+        """Implements Modbus function 43 > MEI 14: Read device identification.
 
-        :param device_addr: Modbus slave address of the device (0 to 247).
+        A response split into several frames ('more follows') is not supported.
+
+        :param device_addr: Modbus slave address of the device (1 to 247).
         :param idcode: Read device ID code 
-                       (01: basic, 02: regular, 03: extended, 04: specific)
-        :param object_id: Id of the first requested object
+                       (1: basic, 2: regular, 3: extended, 4: specific).
+        :param object_id: Id of the first requested object.
 
         :returns: Objects of the device, as text for the standard ones ('VendorName', 'ProductCode'...).
             The other objects are lists of bytes, and their key is the object id (int).
@@ -506,11 +542,11 @@ class Modbus:
                              **kwargs))
 
     def get_comm_event_log(self, device_addr: int, **kwargs) -> dict:
-        """Implements Modbus function 12 -> Get Comm Event Log
+        """Implements Modbus function 12: Get comm event log.
 
-        :param device_addr: Modbus slave address of the device (0 to 247).
+        :param device_addr: Modbus slave address of the device (1 to 247).
 
-        :returns: 'Status' (int), 'Event count' (int), 'Message count' (int), 'Events' (list of int, max 64)
+        :returns: 'Status' (int), 'Event count' (int), 'Message count' (int), 'Events' (list of int, max 64).
         :rtype: dict
         
         :raises ValueError: Arguments are out of range.
@@ -522,11 +558,11 @@ class Modbus:
         return(self._request(device_addr = device_addr, instr = 12, **kwargs))
 
     def get_comm_event_counter(self, device_addr: int, **kwargs) -> dict:
-        """Implements Modbus function 11 -> Get Comm Event Counter
+        """Implements Modbus function 11: Get comm event counter.
 
-        :param device_addr: Modbus slave address of the device (0 to 247).
+        :param device_addr: Modbus slave address of the device (1 to 247).
 
-        :returns: 'Status' (int), 'Event count' (int)
+        :returns: 'Status' (int), 'Event count' (int).
         :rtype: dict
         
         :raises ValueError: Arguments are out of range.
@@ -539,9 +575,9 @@ class Modbus:
 
 
     def report_server_id(self, device_addr: int, **kwargs) -> dict:
-        """Implements Modbus function 17 -> Report Server ID
+        """Implements Modbus function 17: Report server ID.
 
-        :param device_addr: Modbus slave address of the device (0 to 247).
+        :param device_addr: Modbus slave address of the device (1 to 247).
 
         :returns: 'Server ID', 'Run indicator status' ('ON' or 'OFF').
             Server ID is a str for historical firmwares (several bytes)
@@ -560,17 +596,17 @@ class Modbus:
                  mode: str = 'fast', hack: str = None, **kwargs) -> list:
         """Modbus general request function
         Supported Modbus functions:
-            * Fonction 03 (read holding registers)
-            * Fonction 04 (read input registers)
-            * Fonction 05 (force single coil)
-            * Fonction 06 (preset single resgister)
-            * Fonction 08 (diagnostic)
-            * Fonction 11 (get comm event counter)
-            * Fonction 12 (get comm event log)
-            * Fonction 16 (write_registers)
-            * Fonction 17 (Report server ID)
-            * Fonction 22 (Mask write register)
-            * Fonction 43 (Read Device Identification)
+            * Function 03 (read holding registers)
+            * Function 04 (read input registers)
+            * Function 05 (force single coil)
+            * Function 06 (preset single register)
+            * Function 08 (diagnostic)
+            * Function 11 (get comm event counter)
+            * Function 12 (get comm event log)
+            * Function 16 (write_registers)
+            * Function 17 (Report server ID)
+            * Function 22 (Mask write register)
+            * Function 43 (Read Device Identification)
 
         :param kwargs:
                 reg_addr (int): first register address or coil address
@@ -582,7 +618,7 @@ class Modbus:
                 object_id (int): object id required for function 43
                 and_mask (int): and mask required for function 22
                 or_mask (int): or mask required for function 22
-                timeout (int): modbus timeout be used instead of default timeout
+                timeout (float): modbus timeout to be used instead of default timeout
 
         :returns: Value(s) returned by the modbus device (int, list[int] or dict)
 

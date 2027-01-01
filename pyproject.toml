@@ -20,7 +20,6 @@ classifiers = [
 	"Programming Language :: Python :: 3.13",
 	"Programming Language :: Python :: 3.14",
 	"Programming Language :: Python :: 3.15",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
 	"Intended Audience :: Developers",
 ]
@@ -40,3 +39,6 @@ docs = [
 
 [project.urls]
 "Homepage" = "https://www.phoxene.com"
+"Documentation" = "https://phox-modbus.readthedocs.io/en/main/"
+"Source" = "https://github.com/Phoxene/phox-modbus"
+"Changelog" = "https://github.com/Phoxene/phox-modbus/blob/main/CHANGELOG.md"

@@ -19,6 +19,7 @@
 - bad_parity and bad_baudrate hacks: the initial setting is always restored, even if the request can not be sent
 - Correct the text of some error messages
 - modbus.__version__ is read from the installed package
+- Documentation: add a quick start, correct the supported systems (Windows 10 and Debian 11 or newer) and the broadcast address
 - Documentation: describe the timeout, mode and hack arguments, the feedback and the returned values
 - Tests that need a device are skipped unless the PHOX_MODBUS_TEST_PORT environment variable is defined
 - GitHub workflows: run the tests before each build, publish to TestPyPI only on request
