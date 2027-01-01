@@ -2,9 +2,11 @@
 """ Error handling tests. No serial port is required.
 
 """
+import re
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import serial
@@ -66,7 +68,7 @@ class TestResponses(unittest.TestCase):
 
     def test_messages(self):
         for frame, text in (([2, 6, 0, 0, 0, 1], "does not match. Expected: 1, Received: 2"),
-                            ([1, 6, 0, 0, 0, 1, 9], "Frame lenght error: 9 bytes received")):
+                            ([1, 6, 0, 0, 0, 1, 9], "Frame length error: 9 bytes received")):
             with self.assertRaises(modbus.InvalidResponseError) as caught:
                 link = link_with([])
                 link.serial_link = BufferedSerial(with_crc(frame))
@@ -119,8 +121,8 @@ class TestLog(unittest.TestCase):
     def test_frames(self):
         link = link_with([1, 3, 2, 0, 100, 185, 175])
         self.assertEqual(self.log_of(link, "read_register", 1, 0),
-                         ["COM_TEST Sent: 01 03 00 00 00 01 84 0A", "COM_TEST Frame_OK: 01 03 02 00 64 B9 AF"])
-        self.assertEqual(self.log_of(link_with([]), "read_register", 1, 0)[1], "COM_TEST No_response")
+                         ["COM_TEST Sent: 01 03 00 00 00 01 84 0A", "COM_TEST frame_ok: 01 03 02 00 64 B9 AF"])
+        self.assertEqual(self.log_of(link_with([]), "read_register", 1, 0)[1], "COM_TEST no_response")
         for state, value in ((True, "FF 00"), (False, "00 00"), ("ON", "FF 00"), ("OFF", "00 00")):
             self.assertIn(value, self.log_of(link_with([]), "write_single_coil", 1, 0, state)[0])
 
@@ -141,13 +143,19 @@ class TestLog(unittest.TestCase):
         link.serial_link = FakeSerial([1, 3, 2, 0, 100, 185, 175])
         self.assertIn("01 03 02 00 64", self.log_of(link, "read_register", 1, 0)[1])
 
-    def test_feedback_is_unchanged(self):
+    def test_events_are_documented(self):
+        source = Path(modbus.__file__).read_text(encoding = "utf8")
+        used = set(re.findall(r"Event = [\"'](.*?)[\"']", source))
+        table = modbus.Modbus.register_feedback_handler.__doc__.split("====\n")[2]
+        self.assertEqual({line.split()[0] for line in table.splitlines() if line.strip(" =")}, used)
+
+    def test_feedback(self):
         received = []
         link = link_with([1, 3, 2, 0, 100, 185, 175])
         link.register_feedback_handler(lambda **items: received.append(items))
         link.read_register(1, 0)
         self.assertEqual(received, [{"Sent": [1, 3, 0, 0, 0, 1, 132, 10]},
-                                    {"Event": "Frame_OK", "Received": [1, 3, 2, 0, 100, 185, 175]}])
+                                    {"Event": "frame_ok", "Received": [1, 3, 2, 0, 100, 185, 175]}])
 
 class BufferedSerial(FakeSerial):
     """All the frame is already received."""

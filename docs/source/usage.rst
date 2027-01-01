@@ -143,7 +143,7 @@ A function can be registered to receive the sent and received frames, for debugg
     link.register_feedback_handler(show)
     link.read_register(DEVICE, reg_addr=0)
     # Sent: [1, 3, 0, 0, 0, 1, 132, 10]
-    # Event: Frame_OK
+    # Event: frame_ok
     # Received: [1, 3, 2, 0, 100, 185, 175]
 
 .. warning::
@@ -166,7 +166,7 @@ at the DEBUG level. The keys are hidden. Nothing is displayed unless the logging
 
     link.read_register(DEVICE, reg_addr=0)
     # 2027-01-01 12:00:00,000 COM3 Sent: 01 03 00 00 00 01 84 0A
-    # 2027-01-01 12:00:00,012 COM3 Frame_OK: 01 03 02 00 64 B9 AF
+    # 2027-01-01 12:00:00,012 COM3 frame_ok: 01 03 02 00 64 B9 AF
 
 If your application already displays the DEBUG messages of all the modules, the messages of the driver are hidden with
 ``logging.getLogger("phox_modbus").setLevel(logging.INFO)``.

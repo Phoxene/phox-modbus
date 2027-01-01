@@ -63,7 +63,7 @@ exceptions_dict = {
     2 : "Illegal address",
     3 : "Illegal data value",
     4 : "Device failure",
-    5 : "Acknoledge",
+    5 : "Acknowledge",
     6 : "Busy",
     7 : "Negative ack",
     8 : "Memory parity error",
@@ -232,7 +232,7 @@ def _check_data(data) -> None:
     if len(data) == 0:
         raise ValueError("No value to write")
     if len(data) > MAX_WRITE_LENGTH:
-        raise ValueError(f"Data lenght > {MAX_WRITE_LENGTH}")
+        raise ValueError(f"Data length > {MAX_WRITE_LENGTH}")
     for i, word in enumerate(data):
         if word not in DATA_RANGE:
             raise ValueError(f"data[{i}] = {word} that is not in {DATA_RANGE}")
@@ -260,7 +260,7 @@ def _request_data(instr: int, args: dict) -> List[int]:
         elif subfunction in [1, 2, 4, 10, 20, *range(11, 19)]:
             value = 0
         else:
-            raise ValueError(f"Unsuported subfunction {subfunction}")
+            raise ValueError(f"Unsupported subfunction {subfunction}")
         return [*_word2bytes(subfunction), *_word2bytes(value)]
     # 11: Get comm event count / 12: Get comm event log / 17: Report slave ID
     if instr in [11, 12, 17]:
@@ -279,7 +279,7 @@ def _request_data(instr: int, args: dict) -> List[int]:
     # 43: Read device identification
     if instr == 43:
         return [args['mei_type'], args['idcode'], args['object_id']]
-    raise ValueError(f"Unsuported instruction: {instr}")
+    raise ValueError(f"Unsupported instruction: {instr}")
 
 def _add_crc(frame: List[int], hack: Optional[str] = None) -> List[int]:
     """Return the frame with its CRC. A hack makes it wrong on purpose, to test a device."""
@@ -425,9 +425,28 @@ class Modbus:
         so it shall accept any of them (``def handler(**kwargs)``):
 
         * Sent (list of int): frame sent to the device.
-        * Event (str): 'Frame_OK', 'No_response', 'CRC_error', 'Frame_lenght_error',
-          'Unexpected_content', 'Modbus Exception' or a description of the event.
-        * Received (list of int or None): received frame. Always comes with Event.
+        * Event (str): what happened, see the table.
+        * Received (list of int or None): received bytes, if the event is about them.
+
+        ====================  ==========================================================
+        Event                 Meaning
+        ====================  ==========================================================
+        frame_ok              The response is right
+        modbus_exception      The device answers with an exception
+        no_response           The device does not answer
+        crc_error             The CRC of the response is wrong
+        frame_length_error    The length of the response is wrong
+        unexpected_content    The response does not correspond to the request
+        t15_timeout           The reception stopped before the end of the response
+        extra_data            Bytes were received after the end of the response
+        extra_ff_byte         A 0xFF byte was removed at the end of the response
+        legacy_mode_used      The length of the response can not be computed
+        ====================  ==========================================================
+
+        The first six ones end the request. The other ones come before one of them.
+
+        .. versionchanged:: 2.0
+            Names of the events.
 
         .. warning::
             Frames are transmitted as they are. If a key is sent to the device, it
@@ -1021,23 +1040,23 @@ class Modbus:
         # CRC check
         # crc computation on the entire frame shall give 0
         if _crc16(rx_data) != 0:
-            self._report(Event = "CRC_error", Received = rx_data)
+            self._report(Event = "crc_error", Received = rx_data)
             raise InvalidResponseError("CRC error")
         # Check that the received frame is from the requested device
         if rx_data[0] != device_addr:   # Not the expected device
-            self._report(Event = "Unexpected_content", Received = rx_data)
+            self._report(Event = "unexpected_content", Received = rx_data)
             raise InvalidResponseError("Modbus device address does not match. "
                             f"Expected: {device_addr}, Received: {rx_data[0]}")
 
         # Check that the returned instruction is consistent with the request
         if rx_data[1] & 0b1111111!= instr:
-            self._report(Event = "Unexpected_content", Received = rx_data)
+            self._report(Event = "unexpected_content", Received = rx_data)
             raise InvalidResponseError("Returned instruction does not match. "
                             f"Expected: {instr}, Received: {rx_data[1]}")
 
         # Check if the returned frame is an exception
         if (rx_data[1] & 0b10000000) != 0:
-            self._report(Event = "Modbus Exception", Received = rx_data)
+            self._report(Event = "modbus_exception", Received = rx_data)
             # Illegal request Modbus exceptions (legal exception's codes)
             if rx_data[2] in [1, 2, 3]:     
                 error = IllegalRequestError(f"{exceptions_dict[rx_data[2]]}")
@@ -1052,14 +1071,14 @@ class Modbus:
     def _decode_instr_3_4(self, rx_data : list, nb_reg: int) -> list:
         # Check the frame length conformity
         if len(rx_data)!= rx_data[2] + 5:     
-            self._report(Event = 'Frame_lenght_error', Received = rx_data)
-            raise InvalidResponseError("Frame lenght error")
+            self._report(Event = 'frame_length_error', Received = rx_data)
+            raise InvalidResponseError("Frame length error")
         # Check the frame content conformity 
         if rx_data[2] != 2 * nb_reg:  # 3rd byte == nb bytes ?
-            self._report(Event = 'Unexpected_content', Received = rx_data)
-            raise InvalidResponseError("Returned data lenght error")
+            self._report(Event = 'unexpected_content', Received = rx_data)
+            raise InvalidResponseError("Returned data length error")
         # Returned frame is conform
-        self._report(Event = "Frame_OK", Received = rx_data)
+        self._report(Event = "frame_ok", Received = rx_data)
         data = []
         for i in range (nb_reg):
             data.append((rx_data[3 + 2 * i] << 8) + rx_data[4 + 2 * i])
@@ -1067,34 +1086,33 @@ class Modbus:
     
     def _decode_instr_5_6_16(self, rx_data : list, tx_data: list) -> None:
         if len(rx_data)!= 8:
-            self._report(Event = "Frame_lenght_error", Received = rx_data)
-            raise InvalidResponseError(f"Frame lenght error: {len(rx_data)} bytes received")
+            self._report(Event = "frame_length_error", Received = rx_data)
+            raise InvalidResponseError(f"Frame length error: {len(rx_data)} bytes received")
         # Check the frame content conformity (shall be an echo)
         if rx_data[2:6] != tx_data[2:6]:
-            self._report(Event = "Unexpected_content", Received = rx_data)
+            self._report(Event = "unexpected_content", Received = rx_data)
             raise InvalidResponseError("Returned content does not match")
-        ### J'ai un doute pour 'Frame_OK', on pourrait trouver mieux ?
-        self._report(Event = "Frame_OK", Received = rx_data)
+        self._report(Event = "frame_ok", Received = rx_data)
         return
 
     def _decode_instr_8(self, rx_data : list, subfunction: int) -> int:
         # Check the frame length conformity
         if len(rx_data)!= 8:
-            self._report(Event = "Frame_lenght_error", Received = rx_data)
-            raise InvalidResponseError("Frame lenght error")
+            self._report(Event = "frame_length_error", Received = rx_data)
+            raise InvalidResponseError("Frame length error")
         # Check the diagnostic subfunction conformity
         if (rx_data[2] << 8 ) + rx_data[3] != subfunction:
-            self._report(Event = "Unexpected_content", Received = rx_data)
+            self._report(Event = "unexpected_content", Received = rx_data)
             raise InvalidResponseError("Returned sub-function error")
         # Returned frame is conform
-        self._report(Event = "Frame_OK", Received = rx_data)
+        self._report(Event = "frame_ok", Received = rx_data)
         return((rx_data[4] << 8) + rx_data[5])
     
     def _decode_instr_11(self, rx_data : list) -> CommEventCounter:
         if len(rx_data) != 8:
-            self._report(Event = "Frame_lenght_error", Received = rx_data)
-            raise InvalidResponseError("Frame lenght error")
-        self._report(Event = "Frame_OK", Received = rx_data)
+            self._report(Event = "frame_length_error", Received = rx_data)
+            raise InvalidResponseError("Frame length error")
+        self._report(Event = "frame_ok", Received = rx_data)
         return CommEventCounter(status = (rx_data[2] << 8) + rx_data[3],
                                 event_count = (rx_data[4] << 8) + rx_data[5])
 
@@ -1104,9 +1122,9 @@ class Modbus:
         byte_count = rx_data[2]
         # Status, event count and message count are always present (6 bytes)
         if byte_count < 6 or len(rx_data) != byte_count + 5:
-            self._report(Event = "Frame_lenght_error", Received = rx_data)
-            raise InvalidResponseError("Frame lenght error")
-        self._report(Event = "Frame_OK", Received = rx_data)
+            self._report(Event = "frame_length_error", Received = rx_data)
+            raise InvalidResponseError("Frame length error")
+        self._report(Event = "frame_ok", Received = rx_data)
         nb_events = byte_count - 6
         return CommEventLog(status = (rx_data[3] << 8) + rx_data[4],
                             event_count = (rx_data[5] << 8) + rx_data[6],
@@ -1117,56 +1135,56 @@ class Modbus:
         byte_count = rx_data[2]
         # The run indicator status is always present (1 byte)
         if byte_count < 1 or len(rx_data) != byte_count + 5:
-            self._report(Event = "Frame_lenght_error", Received = rx_data)
-            raise InvalidResponseError("Frame lenght error")
+            self._report(Event = "frame_length_error", Received = rx_data)
+            raise InvalidResponseError("Frame length error")
         id_length = byte_count - 1
         if rx_data[byte_count + 2] not in [0x00, 0xFF]:
-            self._report(Event = "Unexpected_content", Received = rx_data)
+            self._report(Event = "unexpected_content", Received = rx_data)
             raise InvalidResponseError("Unexpected value for run indicator status field")
-        self._report(Event = "Frame_OK", Received = rx_data)
+        self._report(Event = "frame_ok", Received = rx_data)
         return ServerId(server_id = bytes(rx_data[3 : 3 + id_length]), running = rx_data[byte_count + 2] == 0xFF)
 
     def _decode_instr_22(self, rx_data : list, tx_data: list) -> None:
         if len(rx_data)!= 10:
-            self._report(Event = "Frame_lenght_error", Received = rx_data)
-            raise InvalidResponseError(f"Frame lenght error: {len(rx_data)} bytes received")
+            self._report(Event = "frame_length_error", Received = rx_data)
+            raise InvalidResponseError(f"Frame length error: {len(rx_data)} bytes received")
         # Check the frame content conformity (shall be an echo)
         if rx_data[2:8] != tx_data[2:8]:
-            self._report(Event = "Unexpected_content", Received = rx_data)
+            self._report(Event = "unexpected_content", Received = rx_data)
             raise InvalidResponseError("Returned content does not match")
-        self._report(Event = "Frame_OK", Received = rx_data)
+        self._report(Event = "frame_ok", Received = rx_data)
         return  
 
     def _decode_instr_43(self, rx_data : list, idcode : int) -> dict:
         # MEI type = 14: Read device identification                     
         if rx_data[2] == 14:
             if len(rx_data) < 10:
-                self._report(Event = "Frame_lenght_error", Received = rx_data)
-                raise InvalidResponseError("Frame lenght error")
+                self._report(Event = "frame_length_error", Received = rx_data)
+                raise InvalidResponseError("Frame length error")
             if rx_data[3] != idcode:
-                self._report(Event = "Unexpected_content", Received = rx_data)
+                self._report(Event = "unexpected_content", Received = rx_data)
                 raise InvalidResponseError("Returned idcode error")
             # rx_data[4] = conformity level
             if rx_data[4] not in [0x01, 0x02, 0x03, 0x81, 0x82, 0x83]:
-                self._report(Event = "Unexpected_content", Received = rx_data)
+                self._report(Event = "unexpected_content", Received = rx_data)
                 raise InvalidResponseError("Conformity level byte value is invalid")
             # rx_data[5] = more follows. 0x00 = nothing follows, 0xFF = more follows
             if rx_data[5] not in [0x00, 0xFF]:
-                self._report(Event = "Unexpected_content", Received = rx_data)
+                self._report(Event = "unexpected_content", Received = rx_data)
                 raise InvalidResponseError("More follow byte value is invalid")
             if rx_data[5] == 0xFF:
-                self._report(Event = "Unexpected_content", Received = rx_data)
+                self._report(Event = "unexpected_content", Received = rx_data)
                 raise InvalidResponseError("More follow option is not supported")
             if rx_data[6] != 00:
-                self._report(Event = "Unexpected_content", Received = rx_data)
+                self._report(Event = "unexpected_content", Received = rx_data)
                 raise InvalidResponseError("Next object id error")
             number_of_objects = rx_data[7]
             object_position = 8                     # First object ID position in rx_data is on byte 8
             object_dict: dict = {}
             for i in range(0, number_of_objects):
                 if len(rx_data) < object_position + 4:      # Object id, object length and CRC
-                    self._report(Event = "Frame_lenght_error", Received = rx_data)
-                    raise InvalidResponseError("Frame lenght error")
+                    self._report(Event = "frame_length_error", Received = rx_data)
+                    raise InvalidResponseError("Frame length error")
                 object_id = rx_data[object_position]
                 object_length = rx_data[object_position + 1]
                 object_value = rx_data[(object_position + 2):(object_position + 2 + object_length)]
@@ -1178,20 +1196,20 @@ class Modbus:
                 else: 
                     key = object_id
                     object_dict[key] = object_value
-            self._report(Event = "Frame_OK", Received = rx_data)
+            self._report(Event = "frame_ok", Received = rx_data)
             return(object_dict)
-        self._report(Event = "Unexpected_content", Received = rx_data)
+        self._report(Event = "unexpected_content", Received = rx_data)
         raise InvalidResponseError(f"Returned MEI type error. Expected: 14, Received: {rx_data[2]}")
     
     def _receive_frame(self, mode):
      # Receive the first bytes within timeout
         rx_data = list(self.serial_link.read(5))
         if len(rx_data) == 0:          # Received list is empty (timeout)
-            self._report(Event = 'No_response', Received = None)
+            self._report(Event = 'no_response', Received = None)
             raise NoResponseError("Empty frame")
         if len(rx_data) < 5:           # Received list length is < 5 bytes
-            self._report(Event = 'Frame_lenght_error', Received = rx_data)
-            raise InvalidResponseError("Frame lenght error")
+            self._report(Event = 'frame_length_error', Received = rx_data)
+            raise InvalidResponseError("Frame length error")
         if mode == 'fast': 
             return self._fast_reception(rx_data)
         else: 
@@ -1199,7 +1217,7 @@ class Modbus:
 
     def _fast_reception(self, rx_data: list) -> list:
         # --- Modbus reception in fast mode
-        # (computation of the expected receveid frame lenght instead of timeout)
+        # (computation of the expected received frame length instead of timeout)
         # Exceptions and functions for which 5 bytes are expected:
         
         expected_length = len(rx_data)
@@ -1232,20 +1250,20 @@ class Modbus:
                     if len(rx_data) < index + 2:    # Truncated frame: rejected later by the CRC check
                         break
                     object_length = rx_data[index + 1]
-                    # Expected frame size is increased from object lenght + 2 bytes
+                    # Expected frame size is increased from object length + 2 bytes
                     rx_data.extend(list(self.serial_link.read(object_length + 2)))
                     expected_length += 2
                     index += object_length + 2
          # If the function is not supported in fast mode, turn to legacy mode
         else:
-            self._report(Event = "Received frame can't be decoded in fast mode, turn to legacy mode")
+            self._report(Event = "legacy_mode_used")
             return self._legacy_reception(rx_data)
         
         # If the expected frame length is not received, wait for T1.5 timeout and read the remaining bytes 
         if len(rx_data) < expected_length:
             time.sleep(self.t15)
             if self.serial_link.in_waiting == 0:
-                self._report(Event = "A T1.5 timeout occured before receiving all expected data")
+                self._report(Event = "t15_timeout")
             bytes_to_read = expected_length - len(rx_data)
             rx_data.extend(list(self.serial_link.read(bytes_to_read)))
         
@@ -1254,7 +1272,7 @@ class Modbus:
         # If some unexpected data comes in the receive buffer after reading the expected frame length.
         while self.serial_link.in_waiting != 0:
             extra_data = list(self.serial_link.read(self.serial_link.in_waiting))
-            self._report(Event = "Extra data received before T3.5 timeout", Received = extra_data)
+            self._report(Event = "extra_data", Received = extra_data)
             time.sleep(self.t35)
         return rx_data
     
@@ -1264,7 +1282,7 @@ class Modbus:
         # Legacy mode can catch additionnal bytes or lose pieces of frame
         # This is due to serial link latency that can be > T1.5 timeout 
         # Legacy mode is not recommanded
-        # Legacy mode can be used in debug to catch a modbus string while ignoring the expected lenght
+        # Legacy mode can be used in debug to catch a modbus string while ignoring the expected length
         time.sleep(self.t15)
         while self.serial_link.in_waiting != 0:
             rx_data.extend(list(self.serial_link.read(
@@ -1273,14 +1291,14 @@ class Modbus:
         # Sometimes, an extra 0xFF byte is received
         # The issue is not identified but patched by removing the last byte
         if rx_data[-1] == 0xFF and _crc16(rx_data) != 0:
-            self._report(Event = "Extra 0xFF byte error", Received = rx_data)
+            self._report(Event = "extra_ff_byte", Received = rx_data)
             rx_data.pop()
         # T3.5 timeout
         time.sleep(self.t35 - self.t15)
         while self.serial_link.in_waiting != 0:
             # Extra data is reveived before the T3.5 timeout
             extra_data = list(self.serial_link.read(self.serial_link.in_waiting))
-            self._report(Event = "Extra data received before T3.5 timeout", Received = extra_data)
+            self._report(Event = "extra_data", Received = extra_data)
             time.sleep(self.t35)
         return rx_data
 
