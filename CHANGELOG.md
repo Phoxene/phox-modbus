@@ -3,6 +3,11 @@
 - ModbusError: add the device_addr, function and exception_code attributes
 - Log the frames and the events with the standard logging module ("phox_modbus" logger, DEBUG level). The keys are hidden
 - Modbus: can be used in a with statement, and by several threads
+- Modbus: 'none' parity (with two stop bits)
+- write_registers: accept the broadcast address (0)
+- Broadcast: wait for the end of the frame, so that the next request is not mixed with it
+- The class and the exceptions can be imported from the package: from phox_modbus import Modbus, ModbusError
+- Type annotations are available for the applications (py.typed)
 - **An unknown argument (a misspelled one for example) raises a TypeError. It was ignored**
 - write_registers: an empty list raises a ValueError. The invalid request was sent to the device
 

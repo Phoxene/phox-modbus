@@ -170,6 +170,37 @@ class TestSettings(unittest.TestCase):
             link.timeout = "1"
         self.assertEqual(link.timeout, 0.5)
 
+    def test_parity(self):
+        for parity, expected in (("even", ("E", 1)), ("odd", ("O", 1)), ("none", ("N", 2))):
+            link = modbus.Modbus(parity = parity)
+            self.assertEqual((link.parity, link.serial_link.parity, link.serial_link.stopbits), (parity, *expected))
+        for parity in ("none", "odd", "none", "even"):
+            link.parity = parity
+            self.assertEqual(link.serial_link.stopbits, 2 if parity == "none" else 1)
+        with self.assertRaises(ValueError):
+            link.parity = "N"
+        self.assertEqual(link.parity, "even")
+
+    def test_broadcast(self):
+        """No response is read. The next request waits for the end of the frame."""
+        for name, args in (("write_single_coil", (0, "ON")), ("write_register", (0, 1)),
+                           ("write_registers", (0, [1, 2, 3])), ("mask_write_register", (0, 1, 1))):
+            link, sent = link_with([]), []
+            link.register_feedback_handler(lambda **items: sent.append(items))
+            with self.subTest(name = name), mock.patch("time.sleep") as sleep:
+                self.assertIsNone(getattr(link, name)(0, *args))
+                self.assertEqual([list(items) for items in sent], [["Sent"]])
+                self.assertEqual(sent[0]["Sent"][0], 0)
+                self.assertAlmostEqual(sleep.call_args[0][0], (len(sent[0]["Sent"]) + 3.5) * 11 / 19200)
+        for name, args in (("read_registers", (0, 1)), ("query_data", (1,)), ("report_server_id", ())):
+            with self.subTest(name = name), self.assertRaises(ValueError):
+                getattr(link_with([]), name)(0, *args)
+
+    def test_import_from_package(self):
+        import phox_modbus
+        for name in phox_modbus.__all__:
+            self.assertIs(getattr(phox_modbus, name), getattr(modbus, name))
+
     def test_open_again(self):
         link = modbus.Modbus()
         with mock.patch.object(serial.Serial, "open", autospec = True) as opened:
@@ -183,7 +214,7 @@ class TestSettings(unittest.TestCase):
             modbus.Modbus().open()
 
     def test_hacks_restore_settings(self):
-        for parity in ("even", "odd"):
+        for parity in ("even", "odd", "none"):
             for hack in ("bad_parity", "bad_baudrate"):
                 for failure in (None, serial.SerialException("port lost")):
                     with self.subTest(parity = parity, hack = hack, failure = failure):

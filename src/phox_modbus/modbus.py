@@ -43,7 +43,7 @@ import logging
 import threading
 import time
 from importlib.metadata import PackageNotFoundError, version
-from typing import Optional
+from typing import Any, Callable, List, Optional, Sequence
 
 import serial
 
@@ -69,7 +69,7 @@ exceptions_dict = {
     10: "Gateway target device failed to respond"
  }
 
-parity_dict = {'odd' : serial.PARITY_ODD, 'even' : serial.PARITY_EVEN} 
+parity_dict = {'odd' : serial.PARITY_ODD, 'even' : serial.PARITY_EVEN, 'none' : serial.PARITY_NONE}
 
 objects_id_dict = {
     0 : "VendorName",
@@ -163,7 +163,7 @@ class Modbus:
     another thread can send a request in between.
 
     .. versionadded:: 1.3
-        ``with`` statement and use by several threads.
+        ``with`` statement, use by several threads, 'none' parity.
 
     .. versionchanged:: 1.3
         An unknown argument raises a TypeError. It was ignored.
@@ -184,17 +184,18 @@ class Modbus:
     :param port: Serial port name or None (default). If a name is given, the port is opened immediately.
     :param baudrate: Serial link baudrate. Default is 19200.
     :param timeout: Read timeout in seconds. Default is 0.1s.
-    :param parity: Serial link parity. Possible values are 'even' (default) or 'odd'.
+    :param parity: Serial link parity. Possible values are 'even' (default), 'odd' or 'none'.
+                   Without parity, two stop bits are sent, as the Modbus standard requires.
     :param max_serial_latency: Maximum expected serial latency of the system, in seconds.
                                Default is 0.001s.
                                Increase it if pieces of frames are lost in legacy mode.
     """
     def __init__(self, 
-                 port: str = None, 
+                 port: Optional[str] = None, 
                  baudrate: int = 19200, 
                  timeout: float = 0.1, 
                  parity: str = 'even',
-                 max_serial_latency = 0.001
+                 max_serial_latency: float = 0.001
                  ):   
         # Held during a request. Reentrant: a feedback handler can use the link
         self._lock = threading.RLock()
@@ -203,6 +204,7 @@ class Modbus:
                                          bytesize = serial.EIGHTBITS,
                                          timeout = timeout,
                                          write_timeout = 0)
+        self._stopbits = serial.STOPBITS_ONE
         self.max_serial_latency = max_serial_latency
         self.default_timeout = timeout
         self.parity = parity
@@ -214,36 +216,42 @@ class Modbus:
         self._key_sent = False          # True if the last request contains a key
 
     @property
-    def parity(self):
+    def parity(self) -> str:
         """Get or set the Modbus link parity. 
         Setting to a new value will reconfigure the serial port automatically.
         """
         return(self._parity)
     
     @parity.setter
-    def parity(self, parity):
-        if parity not in ['odd', 'even']:
-            raise ValueError ('parity parameter shall be "odd" or "even"')
+    def parity(self, parity: str):
+        if parity not in parity_dict:
+            raise ValueError ('parity parameter shall be "odd", "even" or "none"')
+        # A character always has 11 bits: the parity bit is replaced by a second stop bit.
+        # A device that expects a single stop bit receives it correctly.
+        stopbits = serial.STOPBITS_TWO if parity == 'none' else serial.STOPBITS_ONE
         with self._lock:
             self._parity = parity
             self.serial_link.parity = parity_dict[parity]
+            if stopbits != self._stopbits:
+                self.serial_link.stopbits = self._stopbits = stopbits
 
     @property
-    def baudrate(self):
+    def baudrate(self) -> int:
         """Get or set the Modbus link baudrate. 
         Setting to a new value will reconfigure the serial port automatically.
         """
         return(self.serial_link.baudrate)
     
     @baudrate.setter
-    def baudrate(self, baudrate):
+    def baudrate(self, baudrate: int):
         with self._lock:
             self.serial_link.baudrate = baudrate
+            self._char_time = 11 / baudrate
             self.t15 = max(1.5 * (11 / baudrate), self.max_serial_latency)
             self.t35 = max(3.5 * (11 / baudrate), 2 * self.max_serial_latency)
 
     @property
-    def timeout(self):
+    def timeout(self) -> float:
         """Get or set the Modbus link receive timeout, in seconds.
         It applies to all the next requests, except those that have their own timeout argument.
         Setting to a new value will reconfigure the serial port automatically.
@@ -251,7 +259,7 @@ class Modbus:
         return(self.default_timeout)
 
     @timeout.setter
-    def timeout(self, timeout):
+    def timeout(self, timeout: float):
         with self._lock:
             self._set_serial_timeout(timeout)
             self.default_timeout = timeout
@@ -262,11 +270,11 @@ class Modbus:
         self.serial_link.timeout = timeout
 
     @property
-    def is_open(self):
+    def is_open(self) -> bool:
         """True if the serial port is open."""
         return(self.serial_link.is_open)
 
-    def register_feedback_handler(self, handler) -> None:
+    def register_feedback_handler(self, handler: Callable[..., Any]) -> None:
         """Register a feedback output handler.
 
         The handler is called with keyword arguments that depend on the feedback,
@@ -288,7 +296,7 @@ class Modbus:
         """
         self.feedback = handler
 
-    def open(self, port = None) -> None:
+    def open(self, port: Optional[str] = None) -> None:
         """Open the Modbus link.
 
         :param port: Serial port name. If None (default), the last port used is opened again.
@@ -300,11 +308,11 @@ class Modbus:
             self.serial_link.port = port
         self.serial_link.open()
  
-    def close (self) -> None:
+    def close(self) -> None:
         """Close the Modbus link."""
         self.serial_link.close()
 
-    def __enter__(self):
+    def __enter__(self) -> 'Modbus':
         """Open the Modbus link, if it is not already open and if its port is known."""
         if self.serial_link.port is not None and not self.is_open:
             self.open()
@@ -319,7 +327,7 @@ class Modbus:
                        nb_reg: int = 1,
                        *,
                        timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None
-                       ) -> list:
+                       ) -> List[int]:
         """Implements Modbus function 03: Read holding registers.
 
         :param device_addr: Modbus slave address of the device (1 to 247).
@@ -365,7 +373,7 @@ class Modbus:
                           device_addr: int,
                           coil_addr: int,
                           state: str,
-                          f_key = None,
+                          f_key: Optional[int] = None,
                           *,
                           timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None
                           ) -> None:
@@ -569,13 +577,14 @@ class Modbus:
     def write_registers(self,
                         device_addr: int, 
                         reg_addr: int, 
-                        values: list, 
+                        values: Sequence[int], 
                         *,
                         timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None
                         ) -> None:          
         """Implements Modbus function 16: Write multiple registers.
         
-        :param device_addr: Modbus slave address of the device (1 to 247).
+        :param device_addr: Modbus slave address of the device (1 to 247), or 0 to address
+                            all the devices (broadcast: no answer is expected).
         :param reg_addr: First register's address (0x0000 to 0xFFFF).
         :param values: List of values to write (0x0000 to 0xFFFF, 1 to 123 values).
 
@@ -585,10 +594,10 @@ class Modbus:
         :raises serial.SerialException: Serial port is missing, busy,
                                         or can not be configured.
         """         
-        return(self._request(device_addr = device_addr, instr = 16,
-                              reg_addr = reg_addr, data = values, timeout = timeout, mode = mode, hack = hack))
+        self._request(device_addr = device_addr, instr = 16,
+                      reg_addr = reg_addr, data = values, timeout = timeout, mode = mode, hack = hack)
     
-    def read_device_id(self, device_addr: int, idcode = 1, object_id = 0, *,
+    def read_device_id(self, device_addr: int, idcode: int = 1, object_id: int = 0, *,
                        timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None) -> dict:
         """Implements Modbus function 43 > MEI 14: Read device identification.
 
@@ -729,7 +738,7 @@ class Modbus:
 
         if device_addr not in MODBUS_ADDR_RANGE:
             raise ValueError(f"Modbus address shall be in [0..247]")
-        if device_addr == BROADCAST_ADDR and instr not in [5, 6, 22]:
+        if device_addr == BROADCAST_ADDR and instr not in [5, 6, 16, 22]:
             raise ValueError(f"Unsupported Modbus instruction {instr} "
                              "in broadcast")
         if mode not in ['legacy','fast']:
@@ -866,7 +875,10 @@ class Modbus:
         else:
             self._send_frame(tx_data)
 
-        if device_addr == BROADCAST_ADDR: return 0      #No response expected
+        if device_addr == BROADCAST_ADDR:       # No response expected
+            # Without this delay, the next request would follow the frame without any silence
+            time.sleep(len(tx_data) * self._char_time + self.t35)
+            return None
 
         # Frame reception
         rx_data = self._receive_frame(mode)

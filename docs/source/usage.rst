@@ -29,6 +29,12 @@ Without ``with``, the link shall be closed with ``link.close()``:
 
 The next examples use this link.
 
+The class and the exceptions can also be imported directly:
+
+.. code-block:: python
+
+    from phox_modbus import Modbus, ModbusError
+
 Write registers
 ===============
 
@@ -54,6 +60,13 @@ These functions return nothing. An exception is raised if the device does not co
 
 Not all the devices support the function 22 (mask write register).
 Those that do not support it answer with an IllegalRequestError.
+
+A request can be sent to all the devices of the bus at once, with the address 0 (broadcast).
+It is available for the functions that write. No device answers, so the errors are not detected:
+
+.. code-block:: python
+
+    link.write_register(0, reg_addr=10, value=1500)
 
 Handle the errors
 =================
