@@ -6,6 +6,7 @@ See the "From 1.3 to 2.0" page of the documentation. Reading and writing registe
 - **report_server_id: server_id is always of type bytes, running is a bool**
 - write_single_coil: the state is True or False. 'ON' and 'OFF' are still accepted
 - **write_single_coil: 'KEY' and f_key are replaced by the send_key method (PHOXENE devices only)**
+- **The hack argument is removed. The wrong requests are sent by the send_bad_request method, with query data only**
 
 ## [1.3.0] - 2027-01-01
 - ModbusError: add the device_addr, function and exception_code attributes

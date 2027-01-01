@@ -129,13 +129,12 @@ class TestLog(unittest.TestCase):
         secrets = [f"{byte:02X}" for byte in (self.KEY >> 8, self.KEY & 0xFF, echo[6], echo[7])]
         for answer in (echo, echo[:7], echo[1:], echo[3:], echo + [0xFF], [9] + echo):
             for mode in ("fast", "legacy"):
-                for hack in (None, "corrupt_crc", "add_one_byte", "add_two_bytes", "miss_one_byte"):
-                    link = link_with([])
-                    link.serial_link = BufferedSerial(answer)
-                    text = " ".join(self.log_of(link, "send_key", 1, 0, self.KEY, mode = mode, hack = hack))
-                    with self.subTest(answer = answer, mode = mode, hack = hack):
-                        self.assertIn("hidden", text)
-                        self.assertFalse(set(secrets) & set(text.replace(":", " ").split()), text)
+                link = link_with([])
+                link.serial_link = BufferedSerial(answer)
+                text = " ".join(self.log_of(link, "send_key", 1, 0, self.KEY, mode = mode))
+                with self.subTest(answer = answer, mode = mode):
+                    self.assertIn("hidden", text)
+                    self.assertFalse(set(secrets) & set(text.replace(":", " ").split()), text)
         # The refusal of the device is visible, and so are the next frames
         link = link_with(with_crc([1, 0x85, 3]))
         self.assertIn("01 85 03", self.log_of(link, "send_key", 1, 0, self.KEY)[1])
@@ -219,7 +218,7 @@ class TestSettings(unittest.TestCase):
         with self.assertRaises(serial.SerialException):
             modbus.Modbus().open()
 
-    def test_hacks_restore_settings(self):
+    def test_bad_requests_restore_settings(self):
         for parity in ("even", "odd", "none"):
             for hack in ("bad_parity", "bad_baudrate"):
                 for failure in (None, serial.SerialException("port lost")):
@@ -228,9 +227,9 @@ class TestSettings(unittest.TestCase):
                         used = []
                         def send(data):
                             used.append((link.parity, link.baudrate))
-                            raise failure or modbus.NoResponseError()
+                            raise failure or modbus.InvalidResponseError()
                         with mock.patch.object(link, "_send_frame", send), self.assertRaises(IOError):
-                            link.write_register(1, 0, 1, hack = hack)
+                            link.send_bad_request(1, hack)
                         self.assertNotEqual(used, [(parity, 19200)])
                         self.assertEqual((link.parity, link.baudrate), (parity, 19200))
                         self.assertIsInstance(link.baudrate, int)
@@ -305,7 +304,7 @@ class TestSharing(unittest.TestCase):
 class TestArguments(unittest.TestCase):
     """Nothing is sent if an argument is wrong."""
     METHODS = {"read_registers": (1, 0, 1), "read_register": (1, 0), "write_single_coil": (1, 0, True), "send_key": (1, 0, 0x1234),
-               "write_register": (1, 0, 1), "mask_write_register": (1, 0, 1, 1), "query_data": (1, 1),
+               "write_register": (1, 0, 1), "mask_write_register": (1, 0, 1, 1), "query_data": (1, 1), "send_bad_request": (1, "corrupt_crc"),
                "restart_communication": (1,), "return_diag_register": (1,), "force_listen_only": (1,),
                "diag_read": (1, 11), "clear_overrun": (1,), "write_registers": (1, 0, [1]), "read_device_id": (1,),
                "get_comm_event_log": (1,), "get_comm_event_counter": (1,), "report_server_id": (1,)}
@@ -329,20 +328,49 @@ class TestArguments(unittest.TestCase):
 
     def test_wrong_option(self):
         for name, args in self.METHODS.items():
-            for option in ({"mode": "slow"}, {"hack": "other"}, {"timeout": "1"}):
+            for option in ({"mode": "slow"}, {"timeout": "1"}):
                 with self.subTest(name = name, option = option), self.assertRaises(ValueError):
                     getattr(self.link, name)(*args, **option)
         self.assertEqual(self.sent, [])
 
     def test_options_are_used(self):
-        """The timeout, the mode and the hack reach the request."""
+        """The timeout and the mode reach the request."""
         for name, args in self.METHODS.items():
             with self.subTest(name = name), mock.patch.object(self.link, "_receive_frame", side_effect = modbus.InvalidResponseError) as received:
                 with self.assertRaises(modbus.InvalidResponseError):
-                    getattr(self.link, name)(*args, timeout = 3, mode = "legacy", hack = "corrupt_crc")
+                    getattr(self.link, name)(*args, timeout = 3, mode = "legacy")
                 received.assert_called_once_with("legacy")
                 self.assertEqual(self.link.serial_link.timeout, 3)
-                self.assertNotEqual(modbus._crc16(self.sent[-1]), 0)
+
+    def test_former_hack(self):
+        for name in self.METHODS.keys() - {"send_key", "send_bad_request"}:
+            with self.subTest(name = name), self.assertRaises(TypeError) as caught:
+                getattr(self.link, name)(*self.METHODS[name], hack = "corrupt_crc")
+            self.assertIn("send_bad_request", str(caught.exception))
+        self.assertEqual(self.sent, [])
+
+    def test_bad_request(self):
+        """The request is always a query data, that is wrong as requested."""
+        right = with_crc([1, 8, 0, 0, 0x53, 0x54])
+        expected = {"corrupt_crc": right[:6] + [right[6] + 1, right[7]], "add_one_byte": with_crc(right[:6] + [0x55]),
+                    "add_two_bytes": with_crc(right[:6] + [0x55, 0x56]), "miss_one_byte": with_crc(right[:5]),
+                    "bad_parity": right, "bad_baudrate": right, "serial_overflow": right + 260 * [0xFF]}
+        self.assertEqual(set(expected), set(modbus.HACKS))
+        for error, frame in expected.items():
+            with self.subTest(error = error), mock.patch.object(self.link, "serial_link", FakeSerial([])) as port:
+                port.baudrate = 19200
+                self.assertIs(self.link.send_bad_request(1, error), False)
+                self.assertEqual(self.sent.pop(), frame)
+                port.frame = bytes(right)
+                self.assertIs(self.link.send_bad_request(1, error), True)
+                port.frame = bytes(with_crc([1, 0x88, 3]))
+                with self.assertRaises(modbus.IllegalRequestError):
+                    self.link.send_bad_request(1, error)
+                self.sent.clear()
+        for error in (None, "", "other"):
+            with self.subTest(error = error), self.assertRaises(ValueError):
+                self.link.send_bad_request(1, error)
+        self.assertEqual(self.sent, [])
 
     def test_coil_state(self):
         for state in (2, None, "on", "True", ""):
