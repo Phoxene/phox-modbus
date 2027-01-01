@@ -39,12 +39,13 @@ Exceptions handling:
                 The response does not fulfill the Modbus standard.
 """
 
+import functools
 import logging
 import threading
 import time
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
-from typing import Any, Callable, List, Optional, Sequence
+from typing import Any, Callable, List, Optional, Sequence, Union
 
 import serial
 
@@ -432,7 +433,7 @@ class Modbus:
         * Received (list of int or None): received frame. Always comes with Event.
 
         .. warning::
-            Frames are transmitted as they are. A key given to write_single_coil (f_key)
+            Frames are transmitted as they are. If a key is sent to the device, it
             is included in the sent frame and in its echo: do not log them.
             The ``phox_modbus`` logger hides it.
 
@@ -518,8 +519,7 @@ class Modbus:
     def write_single_coil(self,
                           device_addr: int,
                           coil_addr: int,
-                          state: str,
-                          f_key: Optional[int] = None,
+                          state: Union[bool, str],
                           *,
                           timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None
                           ) -> None:
@@ -528,22 +528,45 @@ class Modbus:
         :param device_addr: Modbus slave address of the device (1 to 247), or 0 to address
                             all the devices (broadcast: no answer is expected).
         :param coil_addr: Coil's address (0x0000 to 0xFFFF).
-        :param state: 'ON', 'OFF' or 'KEY' (PHOXENE devices only: sends the value of f_key).
-        :param f_key: Value to send (0x0000 to 0xFFFF) when state is 'KEY'. Ignored otherwise.
-        
+        :param state: True or False. 'ON' and 'OFF' are accepted too.
+
+        .. versionchanged:: 2.0
+            True and False are accepted. 'KEY' is removed.
+
         :raises ValueError: Arguments are out of range.
         :raises ModbusError: Modbus protocol error
                             or the device answers with an exception.
         :raises serial.SerialException: Serial port is missing, busy,
                                         or can not be configured.
         """        
-        state_dict = {'ON': 0xFF00, 'OFF': 0x0000, 'KEY': f_key}
+        state_dict = {True: 0xFF00, False: 0x0000, 'ON': 0xFF00, 'OFF': 0x0000}
         if state not in state_dict:
-            raise ValueError("Unexpected value for state parameter")
-        if state == 'KEY' and f_key is None:
-            raise ValueError("f_key parameter is missing")
+            raise ValueError("state parameter shall be True, False, 'ON' or 'OFF'")
         self._request(device_addr = device_addr, instr = 5, 
                       reg_addr = coil_addr, data =  state_dict[state], timeout = timeout, mode = mode, hack = hack)
+
+    def send_key(self, device_addr: int, coil_addr: int, key: int, *,
+                 timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None) -> None:
+        """PHOXENE devices only: sends a key with the Modbus function 05.
+
+        This is not a standard Modbus request. The key is hidden in the log of the driver.
+
+        :param device_addr: Modbus slave address of the device (1 to 247), or 0 to address
+                            all the devices (broadcast: no answer is expected).
+        :param coil_addr: Coil's address (0x0000 to 0xFFFF).
+        :param key: Key (0x0000 to 0xFFFF).
+
+        :raises ValueError: Arguments are out of range.
+        :raises ModbusError: Modbus protocol error
+                            or the device answers with an exception.
+        :raises serial.SerialException: Serial port is missing, busy,
+                                        or can not be configured.
+        """
+        # The message does not contain the value
+        if not isinstance(key, int) or key not in DATA_RANGE:
+            raise ValueError("The key shall be an integer from 0x0000 to 0xFFFF")
+        self._request(device_addr = device_addr, instr = 5,
+                      reg_addr = coil_addr, data = key, timeout = timeout, mode = mode, hack = hack)
 
     def write_register(self,
                        device_addr: int,
@@ -1223,3 +1246,15 @@ class Modbus:
             self._report(Event = "Extra data received before T3.5 timeout", Received = extra_data)
             time.sleep(self.t35)
         return rx_data
+
+def _with_former_arguments(method):
+    """Tells what to use instead of the arguments that were removed in the version 2.0."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        if 'f_key' in kwargs or any(isinstance(value, str) and value == 'KEY' for value in (*args, kwargs.get('state'))):
+            raise TypeError("'KEY' and f_key are not accepted since phox_modbus 2.0: use the send_key method")
+        return method(self, *args, **kwargs)
+    return wrapper
+
+# Done here so that the declaration of the method, read by the editors, stays simple
+Modbus.write_single_coil = _with_former_arguments(Modbus.write_single_coil)    # type: ignore[method-assign]

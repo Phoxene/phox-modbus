@@ -4,6 +4,8 @@ See the "From 1.3 to 2.0" page of the documentation. Reading and writing registe
 - **get_comm_event_counter, get_comm_event_log and report_server_id return an object instead of a dict:
   response.event_count instead of response["Event count"]**
 - **report_server_id: server_id is always of type bytes, running is a bool**
+- write_single_coil: the state is True or False. 'ON' and 'OFF' are still accepted
+- **write_single_coil: 'KEY' and f_key are replaced by the send_key method (PHOXENE devices only)**
 
 ## [1.3.0] - 2027-01-01
 - ModbusError: add the device_addr, function and exception_code attributes

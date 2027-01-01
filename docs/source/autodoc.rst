@@ -6,6 +6,7 @@ Modbus class
 ============
 .. autoclass:: phox_modbus.modbus.Modbus
     :members:
+    :exclude-members: send_key
     :undoc-members:
     :show-inheritance:
     :member-order: bysource

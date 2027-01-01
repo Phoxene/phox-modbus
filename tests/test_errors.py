@@ -121,7 +121,7 @@ class TestLog(unittest.TestCase):
         self.assertEqual(self.log_of(link, "read_register", 1, 0),
                          ["COM_TEST Sent: 01 03 00 00 00 01 84 0A", "COM_TEST Frame_OK: 01 03 02 00 64 B9 AF"])
         self.assertEqual(self.log_of(link_with([]), "read_register", 1, 0)[1], "COM_TEST No_response")
-        for state, value in (("ON", "FF 00"), ("OFF", "00 00")):
+        for state, value in ((True, "FF 00"), (False, "00 00"), ("ON", "FF 00"), ("OFF", "00 00")):
             self.assertIn(value, self.log_of(link_with([]), "write_single_coil", 1, 0, state)[0])
 
     def test_key_is_hidden(self):
@@ -132,13 +132,13 @@ class TestLog(unittest.TestCase):
                 for hack in (None, "corrupt_crc", "add_one_byte", "add_two_bytes", "miss_one_byte"):
                     link = link_with([])
                     link.serial_link = BufferedSerial(answer)
-                    text = " ".join(self.log_of(link, "write_single_coil", 1, 0, "KEY", f_key = self.KEY, mode = mode, hack = hack))
+                    text = " ".join(self.log_of(link, "send_key", 1, 0, self.KEY, mode = mode, hack = hack))
                     with self.subTest(answer = answer, mode = mode, hack = hack):
                         self.assertIn("hidden", text)
                         self.assertFalse(set(secrets) & set(text.replace(":", " ").split()), text)
         # The refusal of the device is visible, and so are the next frames
         link = link_with(with_crc([1, 0x85, 3]))
-        self.assertIn("01 85 03", self.log_of(link, "write_single_coil", 1, 0, "KEY", f_key = self.KEY)[1])
+        self.assertIn("01 85 03", self.log_of(link, "send_key", 1, 0, self.KEY)[1])
         link.serial_link = FakeSerial([1, 3, 2, 0, 100, 185, 175])
         self.assertIn("01 03 02 00 64", self.log_of(link, "read_register", 1, 0)[1])
 
@@ -304,7 +304,7 @@ class TestSharing(unittest.TestCase):
 
 class TestArguments(unittest.TestCase):
     """Nothing is sent if an argument is wrong."""
-    METHODS = {"read_registers": (1, 0, 1), "read_register": (1, 0), "write_single_coil": (1, 0, "ON"),
+    METHODS = {"read_registers": (1, 0, 1), "read_register": (1, 0), "write_single_coil": (1, 0, True), "send_key": (1, 0, 0x1234),
                "write_register": (1, 0, 1), "mask_write_register": (1, 0, 1, 1), "query_data": (1, 1),
                "restart_communication": (1,), "return_diag_register": (1,), "force_listen_only": (1,),
                "diag_read": (1, 11), "clear_overrun": (1,), "write_registers": (1, 0, [1]), "read_device_id": (1,),
@@ -343,6 +343,29 @@ class TestArguments(unittest.TestCase):
                 received.assert_called_once_with("legacy")
                 self.assertEqual(self.link.serial_link.timeout, 3)
                 self.assertNotEqual(modbus._crc16(self.sent[-1]), 0)
+
+    def test_coil_state(self):
+        for state in (2, None, "on", "True", ""):
+            with self.subTest(state = state), self.assertRaises(ValueError):
+                self.link.write_single_coil(1, 0, state)
+        self.assertEqual(self.sent, [])
+
+    def test_key(self):
+        """A wrong key is refused, and never displayed."""
+        for key in (None, "23235", 70123, -23235, 1.5):
+            with self.subTest(key = key), self.assertRaises(ValueError) as caught:
+                self.link.send_key(1, 0, key)
+            self.assertNotIn(str(key).strip("-"), str(caught.exception))
+        for args, kwargs in (((1, 0, "KEY", 23235), {}), ((1, 0, "KEY"), {"f_key": 23235}), ((1, 0), {"state": "KEY"}),
+                             ((1, 0, "ON"), {"f_key": 23235})):
+            with self.subTest(args = args, kwargs = kwargs), self.assertRaises(TypeError) as caught:
+                self.link.write_single_coil(*args, **kwargs)
+            self.assertIn("send_key", str(caught.exception))
+            self.assertNotIn("23235", str(caught.exception))
+        self.assertEqual(self.sent, [])
+        with self.assertRaises(modbus.NoResponseError):
+            self.link.send_key(1, 2, 0x1234)
+        self.assertEqual(self.sent[0][:6], [1, 5, 0, 2, 0x12, 0x34])
 
     def test_empty_list(self):
         with self.assertRaises(ValueError):

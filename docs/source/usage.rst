@@ -51,7 +51,7 @@ Write registers
     link.write_registers(DEVICE, reg_addr=10, values=[1500, 200, 0])
 
     # One coil
-    link.write_single_coil(DEVICE, coil_addr=3, state="ON")
+    link.write_single_coil(DEVICE, coil_addr=3, state=True)
 
     # Some bits of a register: bit 0 is set to 1, bit 1 to 0, the others are not modified
     link.mask_write_register(DEVICE, reg_addr=10, and_mask=0xFFFC, or_mask=0x0001)
