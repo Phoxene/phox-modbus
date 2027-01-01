@@ -8,6 +8,7 @@ See the "From 1.3 to 2.0" page of the documentation. Reading and writing registe
 - **write_single_coil: 'KEY' and f_key are replaced by the send_key method (PHOXENE devices only)**
 - **The hack argument is removed. The wrong requests are sent by the send_bad_request method, with query data only**
 - **register_feedback_handler: regular names for the events (frame_ok, no_response, frame_length_error...)**
+- exchange_frame: send any frame and return the response. crc16 is public
 - Fix the spelling of some error messages
 
 ## [1.3.0] - 2027-01-01

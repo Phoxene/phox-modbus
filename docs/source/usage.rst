@@ -149,6 +149,24 @@ A function can be registered to receive the sent and received frames, for debugg
 .. warning::
     These frames are complete. If a key is sent to the device, do not write them in a file.
 
+Send any frame
+==============
+
+.. versionadded:: 2.0
+
+``exchange_frame`` sends a frame as it is and returns the response, without any check.
+It allows to use a function that the driver does not know:
+
+.. code-block:: python
+
+    from phox_modbus import crc16
+
+    frame = [DEVICE, 4, 0, 0, 0, 2]             # Function 04: read 2 input registers
+    crc = crc16(frame)
+    response = link.exchange_frame([*frame, crc & 0xFF, crc >> 8])
+    if crc16(response) == 0:
+        print(response)
+
 Log the frames
 ==============
 

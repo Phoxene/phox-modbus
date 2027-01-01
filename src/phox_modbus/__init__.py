@@ -11,8 +11,9 @@ from .modbus import (
     ServerId,
     SlaveExceptionError,
     __version__,
+    crc16,
 )
 
 __all__ = ["Modbus", "ModbusError", "SlaveExceptionError", "IllegalRequestError",
            "MasterReportedError", "NoResponseError", "InvalidResponseError",
-           "CommEventCounter", "CommEventLog", "ServerId", "__version__"]
+           "CommEventCounter", "CommEventLog", "ServerId", "crc16", "__version__"]

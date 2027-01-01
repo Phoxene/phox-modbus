@@ -10,7 +10,7 @@ import phox_modbus.modbus as modbus                     # The module to be teste
 class TestInternalFunctions(unittest.TestCase):
     def test_crc(self) -> None:
         # Simple crc computation result test
-        self.assertEqual(modbus._crc16([1, 6, 0, 49, 0, 2]), 50265)
+        self.assertEqual(modbus.crc16([1, 6, 0, 49, 0, 2]), 50265)
   
     def test_word2bytes(self) -> None:
         # Simple word2bytes result test

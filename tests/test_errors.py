@@ -2,6 +2,7 @@
 """ Error handling tests. No serial port is required.
 
 """
+import gc
 import re
 import threading
 import time
@@ -38,7 +39,7 @@ def link_with(frame):
     return link
 
 def with_crc(frame):
-    crc = modbus._crc16(frame)
+    crc = modbus.crc16(frame)
     return frame + [crc & 0xFF, crc >> 8]
 
 class TestResponses(unittest.TestCase):
@@ -206,7 +207,7 @@ class TestSettings(unittest.TestCase):
     def test_corrupt_crc(self):
         """The wrong CRC is always sent, even if the right one is the highest."""
         for crc, expected in ((0x1234, [0x35, 0x12]), (0xFFFF, [0, 0])):
-            with self.subTest(crc = crc), mock.patch.object(modbus, "_crc16", return_value = crc):
+            with self.subTest(crc = crc), mock.patch.object(modbus, "crc16", return_value = crc):
                 self.assertEqual(modbus._add_crc([1, 17], "corrupt_crc"), [1, 17, *expected])
 
     def test_import_from_package(self):
@@ -251,6 +252,7 @@ class TestSettings(unittest.TestCase):
 
 class TestSharing(unittest.TestCase):
     def test_with(self):
+        gc.collect()        # The links of the other tests shall not be closed during this one
         with mock.patch.object(serial.Serial, "open", autospec = True) as opened, \
              mock.patch.object(serial.Serial, "close", autospec = True) as closed:
             with modbus.Modbus() as link:               # No port: nothing to open
@@ -323,7 +325,7 @@ class TestArguments(unittest.TestCase):
         self.link.register_feedback_handler(lambda **items: self.sent.append(items["Sent"]) if "Sent" in items else None)
 
     def test_all_the_methods_are_tested(self):
-        others = {"open", "close", "register_feedback_handler"}
+        others = {"open", "close", "register_feedback_handler", "exchange_frame"}
         public = {name for name, item in vars(modbus.Modbus).items() if callable(item) and not name.startswith("_")}
         self.assertEqual(public - others, set(self.METHODS))
 
@@ -407,6 +409,47 @@ class TestArguments(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.link.write_registers(1, 0, [])
         self.assertEqual(self.sent, [])
+
+class TestRawFrames(unittest.TestCase):
+    def setUp(self):
+        self.link, self.items = link_with([]), []
+        self.link.register_feedback_handler(lambda **items: self.items.append(items))
+
+    def test_exchange(self):
+        """The frames are not checked, even if they are wrong."""
+        for mode in ("fast", "legacy"):
+            for answer in ([1, 3, 2, 0, 100, 185, 175], [1, 3, 2, 0, 100, 0, 0], with_crc([1, 0xC1, 1]), with_crc([9, 65, 1, 2, 3])):
+                self.link.serial_link = BufferedSerial(answer)
+                self.items.clear()
+                with self.subTest(mode = mode, answer = answer):
+                    self.assertEqual(self.link.exchange_frame(bytes([1, 65, 7]), mode = mode, timeout = 2), answer)
+                    self.assertEqual(self.link.serial_link.timeout, 2)
+                    self.assertEqual(self.items[0], {"Sent": [1, 65, 7]})
+                    self.assertEqual(self.items[-1], {"Event": "raw_response", "Received": answer})
+
+    def test_no_response(self):
+        with self.assertRaises(modbus.NoResponseError):
+            self.link.exchange_frame([1, 65, 7])
+        self.assertEqual(self.link.serial_link.timeout, 0.1)
+        self.link.serial_link = FakeSerial([1, 2])
+        with self.assertRaises(modbus.InvalidResponseError):
+            self.link.exchange_frame([1, 65, 7])
+        with mock.patch("time.sleep") as sleep:
+            self.assertIsNone(self.link.exchange_frame([0, 65, 7]))
+        self.assertEqual(sleep.call_count, 1)
+
+    def test_arguments(self):
+        for frame, options in (([], {}), ([1, 256], {}), ([-1], {}), ([1, 2], {"mode": "slow"}), ([1, 2], {"timeout": "1"})):
+            with self.subTest(frame = frame, options = options), self.assertRaises(ValueError):
+                self.link.exchange_frame(frame, **options)
+        self.assertEqual(self.items, [])
+
+    def test_key_is_hidden(self):
+        frame = with_crc([1, 5, 0, 0, 0x5A, 0xC3])
+        self.link.serial_link = BufferedSerial(frame)
+        with self.assertLogs("phox_modbus", "DEBUG") as logs:
+            self.link.exchange_frame(frame)
+        self.assertNotIn("5A", "".join(logs.output))
 
 class TestErrors(unittest.TestCase):
     OBJECTS = [0, 3, *b"ABC", 1, 2, *b"DE"]

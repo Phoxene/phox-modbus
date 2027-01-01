@@ -45,7 +45,7 @@ import threading
 import time
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
-from typing import Any, Callable, List, Optional, Sequence, Union
+from typing import Any, Callable, Iterable, List, Optional, Sequence, Union
 
 import serial
 
@@ -94,14 +94,16 @@ def _word2bytes(value: int) -> list:
     """
     return([value >> 8, value & 0xFF])
 
-def _crc16(frame : list):
-    """Compute the Modbus CRC16 of a frame (list of words)
-    
-    Args:
-        frame: (list (int)): list of words
+def crc16(frame: Iterable[int]) -> int:
+    """Compute the Modbus CRC16 of a frame.
 
-    Returns:
-        int: crc16 value
+    The low byte is sent first: ``[*frame, crc & 0xFF, crc >> 8]``.
+    The CRC16 of a frame that includes its right CRC is 0.
+
+    :param frame: Bytes of the frame.
+
+    :returns: CRC16 value.
+    :rtype: int
     """
     POLYNOME = 0xA001
     crc = 0xFFFF
@@ -201,14 +203,17 @@ BROADCAST_FUNCTIONS = [5, 6, 16, 22]
 HACKS = ['bad_parity', 'bad_baudrate', 'serial_overflow', 'corrupt_crc', 'add_one_byte',
          'add_two_bytes', 'miss_one_byte']
 
+def _check_mode(mode: str) -> None:
+    if mode not in ['legacy', 'fast']:
+        raise ValueError(f"Unsupported value {mode} for mode parameter")
+
 def _check_request(device_addr: int, instr: int, mode: str, hack: Optional[str], args: dict) -> None:
     """Raise a ValueError if an argument of the request is out of range."""
     if device_addr not in MODBUS_ADDR_RANGE:
         raise ValueError("Modbus address shall be in [0..247]")
     if device_addr == BROADCAST_ADDR and instr not in BROADCAST_FUNCTIONS:
         raise ValueError(f"Unsupported Modbus instruction {instr} in broadcast")
-    if mode not in ['legacy', 'fast']:
-        raise ValueError(f"Unsupported value {mode} for mode parameter")
+    _check_mode(mode)
     if hack is not None and hack not in HACKS:
         raise ValueError(f"Unsupported value {hack} for hack parameter")
     if 'reg_addr' in args and args['reg_addr'] not in REG_ADDR_RANGE:
@@ -289,7 +294,7 @@ def _add_crc(frame: List[int], hack: Optional[str] = None) -> List[int]:
         frame = [*frame, 0x55, 0x56]
     elif hack == 'miss_one_byte':
         frame = frame[:-1]
-    crc = _crc16(frame)
+    crc = crc16(frame)
     if hack == 'corrupt_crc':
         crc = (crc + 1) & 0xFFFF
     frame = [*frame, crc & 0x00FF, crc >> 8]
@@ -441,9 +446,10 @@ class Modbus:
         extra_data            Bytes were received after the end of the response
         extra_ff_byte         A 0xFF byte was removed at the end of the response
         legacy_mode_used      The length of the response can not be computed
+        raw_response          Response to exchange_frame: it is not checked
         ====================  ==========================================================
 
-        The first six ones end the request. The other ones come before one of them.
+        The first six ones and raw_response end the request. The other ones come before one of them.
 
         .. versionchanged:: 2.0
             Names of the events.
@@ -697,6 +703,41 @@ class Modbus:
         except NoResponseError:
             return False
         return True
+
+    def exchange_frame(self, frame: Iterable[int], *,
+                       timeout: Optional[float] = None, mode: str = 'fast') -> Optional[List[int]]:
+        """Sends any frame, and returns the response of the device.
+
+        Nothing is checked, neither in the frame nor in the response: it is up to the application.
+        It allows to use a function that the driver does not know, or to study the behaviour of a device.
+
+        :param frame: Bytes to send, including the CRC (see :func:`crc16`).
+
+        :returns: Bytes received, including the CRC.
+                  None if the frame is sent to all the devices (broadcast: no answer is expected).
+        :rtype: list[int] or None
+
+        :raises ValueError: Arguments are out of range.
+        :raises NoResponseError: The device does not answer.
+        :raises InvalidResponseError: Less than 5 bytes are received.
+        :raises serial.SerialException: Serial port is missing, busy,
+                                        or can not be configured.
+
+        .. versionadded:: 2.0
+        """
+        frame = list(frame)
+        if len(frame) == 0 or any(byte not in range(0, 0xFF + 1) for byte in frame):
+            raise ValueError("The frame shall contain values from 0x00 to 0xFF")
+        _check_mode(mode)
+        with self._lock:
+            self._set_serial_timeout(self.default_timeout if timeout is None else timeout)
+            self._send_frame(frame)
+            if frame[0] == BROADCAST_ADDR:
+                self._wait_end_of_frame(frame)
+                return None
+            rx_data = self._receive_frame(mode)
+            self._report(Event = "raw_response", Received = rx_data)
+            return rx_data
 
     def restart_communication(self, device_addr: int, *,
                               timeout: Optional[float] = None, mode: str = 'fast') -> None:
@@ -966,8 +1007,7 @@ class Modbus:
             self._send_frame(tx_data)
 
         if device_addr == BROADCAST_ADDR:       # No response expected
-            # Without this delay, the next request would follow the frame without any silence
-            time.sleep(len(tx_data) * self._char_time + self.t35)
+            self._wait_end_of_frame(tx_data)
             return None
 
         rx_data = self._receive_frame(mode)
@@ -1011,7 +1051,7 @@ class Modbus:
         text = _hex(received)
         # The response to a key request is an echo: everything is hidden, including the CRC that would allow
         # to find the key. Only a valid Modbus exception, that can not contain the key, is shown.
-        if self._key_sent and not (len(received) == 5 and received[1] == 0x85 and _crc16(received) == 0):
+        if self._key_sent and not (len(received) == 5 and received[1] == 0x85 and crc16(received) == 0):
             text = f"{len(received)} bytes (hidden)"
         logger.debug("%s %s: %s", port, items["Event"], text)
 
@@ -1019,6 +1059,10 @@ class Modbus:
         self.serial_link.reset_input_buffer()
         self.serial_link.write(data)
         self._report(Sent = data)
+
+    def _wait_end_of_frame(self, data):
+        """Without this delay, the request that follows a broadcast would be sent without any silence."""
+        time.sleep(len(data) * self._char_time + self.t35)
 
     def _send_with_bad_setting(self, data, hack):
         # The initial setting is always restored, even if the frame can not be sent
@@ -1039,7 +1083,7 @@ class Modbus:
     def _frame_check(self, device_addr, instr, rx_data):
         # CRC check
         # crc computation on the entire frame shall give 0
-        if _crc16(rx_data) != 0:
+        if crc16(rx_data) != 0:
             self._report(Event = "crc_error", Received = rx_data)
             raise InvalidResponseError("CRC error")
         # Check that the received frame is from the requested device
@@ -1290,7 +1334,7 @@ class Modbus:
             time.sleep(self.t15)
         # Sometimes, an extra 0xFF byte is received
         # The issue is not identified but patched by removing the last byte
-        if rx_data[-1] == 0xFF and _crc16(rx_data) != 0:
+        if rx_data[-1] == 0xFF and crc16(rx_data) != 0:
             self._report(Event = "extra_ff_byte", Received = rx_data)
             rx_data.pop()
         # T3.5 timeout

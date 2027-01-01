@@ -11,6 +11,10 @@ Modbus class
     :show-inheritance:
     :member-order: bysource
 
+CRC
+===
+.. autofunction:: phox_modbus.modbus.crc16
+
 Responses
 =========
 .. autoclass:: phox_modbus.modbus.CommEventCounter
