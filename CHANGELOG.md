@@ -9,6 +9,7 @@ See the "From 1.3 to 2.0" page of the documentation. Reading and writing registe
 - **The hack argument is removed. The wrong requests are sent by the send_bad_request method, with query data only**
 - **register_feedback_handler: regular names for the events (frame_ok, no_response, frame_length_error...)**
 - exchange_frame: send any frame and return the response. crc16 is public
+- read_device_id: accept a response split into several frames
 - Fix the spelling of some error messages
 
 ## [1.3.0] - 2027-01-01

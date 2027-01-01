@@ -459,6 +459,27 @@ class TestErrors(unittest.TestCase):
         found = link_with(with_crc(self.FRAME)).read_device_id(device_addr = 1)
         self.assertEqual(list(found.values()), ["ABC", "DE"])
 
+    def test_device_id_in_several_frames(self):
+        def part(more, next_id, *objects, idcode = 2):
+            data = [byte for number, text in objects for byte in (number, len(text), *text)]
+            return with_crc([1, 43, 14, idcode, 2, more, next_id, len(objects), *data])
+        first, second = part(0xFF, 2, (0, b"ABC"), (1, b"DE")), part(0xFF, 0x80, (2, b"1.0"))
+        last = part(0, 0, (0x80, b"xy"))
+        link, sent = link_with(first + second + last), []
+        link.register_feedback_handler(lambda **items: sent.append(items["Sent"]) if "Sent" in items else None)
+        self.assertEqual(link.read_device_id(1, idcode = 2),
+                         {"VendorName": "ABC", "ProductCode": "DE", "MajorMinorRevision": "1.0", 0x80: [*b"xy"]})
+        self.assertEqual([frame[:5] for frame in sent], [[1, 43, 14, 2, 0], [1, 43, 14, 2, 2], [1, 43, 14, 2, 0x80]])
+        # A specific object is requested alone
+        self.assertEqual(link_with(part(0xFF, 2, (1, b"DE"), idcode = 4)).read_device_id(1, 4, 1), {"ProductCode": "DE"})
+        for name, frames in (("same part again", first + first), ("next before the last", part(0xFF, 1, (0, b"A"), (1, b"B"))),
+                             ("no object", part(0xFF, 2)), ("next without more", part(0, 2, (0, b"A")))):
+            with self.subTest(name = name), self.assertRaises(modbus.InvalidResponseError) as caught:
+                link_with(frames).read_device_id(1, idcode = 2)
+            self.assertEqual((caught.exception.device_addr, caught.exception.function), (1, 43))
+        with self.assertRaises(modbus.NoResponseError):
+            link_with(first).read_device_id(1, idcode = 2)
+
     def test_truncated_device_id(self):
         frame = with_crc(self.FRAME)
         for size in range(1, len(frame)):

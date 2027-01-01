@@ -867,7 +867,10 @@ class Modbus:
                        timeout: Optional[float] = None, mode: str = 'fast') -> dict:
         """Implements Modbus function 43 > MEI 14: Read device identification.
 
-        A response split into several frames ('more follows') is not supported.
+        If the device splits its response into several frames, the next ones are requested automatically.
+
+        .. versionchanged:: 2.0
+            A response in several frames is accepted.
 
         :param device_addr: Modbus slave address of the device (1 to 247).
         :param idcode: Read device ID code 
@@ -884,9 +887,21 @@ class Modbus:
         :raises serial.SerialException: Serial port is missing, busy,
                                         or can not be configured.
         """        
-        return(self._request(device_addr = device_addr, instr = 43,
-                             mei_type = 14, idcode = idcode, object_id = object_id,
-                             timeout = timeout, mode = mode))
+        objects: dict = {}
+        previous_id = -1
+        with self._lock:                # No other request between the parts of the response
+            while True:
+                found, next_id = self._request(device_addr = device_addr, instr = 43,
+                                               mei_type = 14, idcode = idcode, object_id = object_id,
+                                               timeout = timeout, mode = mode)
+                objects.update(found)
+                if next_id is None or idcode == 4:      # 4: only one object is requested
+                    return objects
+                if next_id <= previous_id:              # The device always sends the same part
+                    error = InvalidResponseError("Next object id error")
+                    error.device_addr, error.function = device_addr, 43
+                    raise error
+                object_id = previous_id = next_id
 
     def get_comm_event_log(self, device_addr: int, *,
                            timeout: Optional[float] = None, mode: str = 'fast') -> CommEventLog:
@@ -1199,7 +1214,8 @@ class Modbus:
         self._report(Event = "frame_ok", Received = rx_data)
         return  
 
-    def _decode_instr_43(self, rx_data : list, idcode : int) -> dict:
+    def _decode_instr_43(self, rx_data : list, idcode : int) -> tuple:
+        """Return the objects, and the id of the next one to request (None if nothing follows)."""
         # MEI type = 14: Read device identification                     
         if rx_data[2] == 14:
             if len(rx_data) < 10:
@@ -1216,15 +1232,14 @@ class Modbus:
             if rx_data[5] not in [0x00, 0xFF]:
                 self._report(Event = "unexpected_content", Received = rx_data)
                 raise InvalidResponseError("More follow byte value is invalid")
-            if rx_data[5] == 0xFF:
-                self._report(Event = "unexpected_content", Received = rx_data)
-                raise InvalidResponseError("More follow option is not supported")
-            if rx_data[6] != 00:
+            more_follows = rx_data[5] == 0xFF
+            if not more_follows and rx_data[6] != 0:
                 self._report(Event = "unexpected_content", Received = rx_data)
                 raise InvalidResponseError("Next object id error")
             number_of_objects = rx_data[7]
             object_position = 8                     # First object ID position in rx_data is on byte 8
             object_dict: dict = {}
+            object_id = 0xFF
             for i in range(0, number_of_objects):
                 if len(rx_data) < object_position + 4:      # Object id, object length and CRC
                     self._report(Event = "frame_length_error", Received = rx_data)
@@ -1240,8 +1255,12 @@ class Modbus:
                 else: 
                     key = object_id
                     object_dict[key] = object_value
+            # The next object shall be after the last one received
+            if more_follows and rx_data[6] <= object_id:
+                self._report(Event = "unexpected_content", Received = rx_data)
+                raise InvalidResponseError("Next object id error")
             self._report(Event = "frame_ok", Received = rx_data)
-            return(object_dict)
+            return object_dict, rx_data[6] if more_follows else None
         self._report(Event = "unexpected_content", Received = rx_data)
         raise InvalidResponseError(f"Returned MEI type error. Expected: 14, Received: {rx_data[2]}")
     
