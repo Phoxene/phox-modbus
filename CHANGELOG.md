@@ -1,7 +1,7 @@
 
 ## [1.2.3]
 - Minor corrections
-- Requires Python >= 3.9
+- Requires Python >= 3.9. Tested with Python 3.9 to 3.15
 - Remove outdated logs and information from the modbus.py file
 - Add the CONTRIBUTING.md file
 - Add support for Modbus function 22 (Mask write register)
