@@ -23,5 +23,6 @@ Contents:
 
    presentation
    usage
+   migration
    autodoc
    examples
