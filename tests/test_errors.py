@@ -196,6 +196,12 @@ class TestSettings(unittest.TestCase):
             with self.subTest(name = name), self.assertRaises(ValueError):
                 getattr(link_with([]), name)(0, *args)
 
+    def test_corrupt_crc(self):
+        """The wrong CRC is always sent, even if the right one is the highest."""
+        for crc, expected in ((0x1234, [0x35, 0x12]), (0xFFFF, [0, 0])):
+            with self.subTest(crc = crc), mock.patch.object(modbus, "_crc16", return_value = crc):
+                self.assertEqual(modbus._add_crc([1, 17], "corrupt_crc"), [1, 17, *expected])
+
     def test_import_from_package(self):
         import phox_modbus
         for name in phox_modbus.__all__:

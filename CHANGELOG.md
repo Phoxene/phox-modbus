@@ -10,6 +10,8 @@
 - Type annotations are available for the applications (py.typed)
 - **An unknown argument (a misspelled one for example) raises a TypeError. It was ignored**
 - write_registers: an empty list raises a ValueError. The invalid request was sent to the device
+- 'corrupt_crc' hack: fix an error when the CRC of the frame is 0xFFFF
+- The internal function that handles the requests is split into smaller ones
 
 ## [1.2.3] - 2027-01-01
 - Minor corrections

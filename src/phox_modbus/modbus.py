@@ -129,9 +129,9 @@ class ModbusError(IOError):
     .. versionadded:: 1.3
         device_addr, function and exception_code.
     """
-    device_addr = None
-    function = None
-    exception_code = None
+    device_addr: Optional[int] = None
+    function: Optional[int] = None
+    exception_code: Optional[int] = None
 
 class SlaveExceptionError(ModbusError):
     """Exceptions that the Modbus device reports."""
@@ -150,6 +150,116 @@ class NoResponseError(MasterReportedError):
 
 class InvalidResponseError(MasterReportedError):
     """The response does not fulfill the Modbus standard."""
+
+BROADCAST_ADDR = 0
+MODBUS_ADDR_RANGE = range(0, 247 + 1)
+REG_ADDR_RANGE = range(0, 0xFFFF + 1)
+DATA_RANGE = range(0, 0xFFFF + 1)
+# Maximum number of registers that can be written in a single operation
+MAX_WRITE_LENGTH = 123
+# Number of registers that can be read in a single operation
+NB_REG_READ_RANGE = range(1, 125 + 1)
+# Modbus functions that can be sent to all the devices
+BROADCAST_FUNCTIONS = [5, 6, 16, 22]
+HACKS = ['bad_parity', 'bad_baudrate', 'serial_overflow', 'corrupt_crc', 'add_one_byte',
+         'add_two_bytes', 'miss_one_byte']
+
+def _check_request(device_addr: int, instr: int, mode: str, hack: Optional[str], args: dict) -> None:
+    """Raise a ValueError if an argument of the request is out of range."""
+    if device_addr not in MODBUS_ADDR_RANGE:
+        raise ValueError("Modbus address shall be in [0..247]")
+    if device_addr == BROADCAST_ADDR and instr not in BROADCAST_FUNCTIONS:
+        raise ValueError(f"Unsupported Modbus instruction {instr} in broadcast")
+    if mode not in ['legacy', 'fast']:
+        raise ValueError(f"Unsupported value {mode} for mode parameter")
+    if hack is not None and hack not in HACKS:
+        raise ValueError(f"Unsupported value {hack} for hack parameter")
+    if 'reg_addr' in args and args['reg_addr'] not in REG_ADDR_RANGE:
+        raise ValueError(f"reg_addr {args['reg_addr']} is not in {REG_ADDR_RANGE}")
+    if 'nb_reg' in args and args['nb_reg'] not in NB_REG_READ_RANGE:
+        raise ValueError(f"quantity of registers {args['nb_reg']} is not in  {NB_REG_READ_RANGE}")
+    for name in ('value', 'and_mask', 'or_mask'):
+        if name in args and args[name] not in DATA_RANGE:
+            raise ValueError(f"Value {args[name]} is not in {DATA_RANGE}")
+    if 'data' in args:
+        _check_data(args['data'])
+
+def _check_data(data) -> None:
+    """Raise a ValueError if the value, or one of the values, can not be written."""
+    if data is None:
+        raise ValueError("data = None")
+    if isinstance(data, int):
+        if data not in DATA_RANGE:
+            raise ValueError(f"data = {data} is not in {DATA_RANGE}")
+        return
+    if len(data) == 0:
+        raise ValueError("No value to write")
+    if len(data) > MAX_WRITE_LENGTH:
+        raise ValueError(f"Data lenght > {MAX_WRITE_LENGTH}")
+    for i, word in enumerate(data):
+        if word not in DATA_RANGE:
+            raise ValueError(f"data[{i}] = {word} that is not in {DATA_RANGE}")
+
+def _request_data(instr: int, args: dict) -> List[int]:
+    """Return the bytes of the request that are between the function code and the CRC."""
+    # 3: Read holding registers / 4: Read input registers
+    if instr in [3, 4]:
+        return [*_word2bytes(args['reg_addr']), *_word2bytes(args['nb_reg'])]
+    # 5: Force single coil / 6: Preset single register
+    if instr in [5, 6]:
+        return [*_word2bytes(args['reg_addr']), *_word2bytes(args['data'])]
+    # 8: Diagnostics
+    if instr == 8:
+        subfunction = args['subfunction']
+        # Subfunction 0: Query data
+        if subfunction == 0:
+            value = args['value']
+        # Subfunction 1: Restart communication option
+        # Subfunction 2: Return diagnostic register
+        # Subfunction 4: Force listen only mode
+        # Subfunction 10: Clear counters and Diagnostic registers
+        # Subfunctions 11 to 18: Return a message counter
+        # Subfunction 20: Clear overrun counter and flag
+        elif subfunction in [1, 2, 4, 10, 20, *range(11, 19)]:
+            value = 0
+        else:
+            raise ValueError(f"Unsuported subfunction {subfunction}")
+        return [*_word2bytes(subfunction), *_word2bytes(value)]
+    # 11: Get comm event count / 12: Get comm event log / 17: Report slave ID
+    if instr in [11, 12, 17]:
+        return []
+    # 16: Write registers
+    if instr == 16:
+        data = args['data']
+        # Address, quantity of registers, byte count, values
+        content = [*_word2bytes(args['reg_addr']), *_word2bytes(len(data)), 2 * len(data)]
+        for value in data:
+            content.extend(_word2bytes(value))
+        return content
+    # 22: Mask write register
+    if instr == 22:
+        return [*_word2bytes(args['reg_addr']), *_word2bytes(args['and_mask']), *_word2bytes(args['or_mask'])]
+    # 43: Read device identification
+    if instr == 43:
+        return [args['mei_type'], args['idcode'], args['object_id']]
+    raise ValueError(f"Unsuported instruction: {instr}")
+
+def _add_crc(frame: List[int], hack: Optional[str] = None) -> List[int]:
+    """Return the frame with its CRC. A hack makes it wrong on purpose, to test a device."""
+    if hack == 'add_one_byte':
+        frame = [*frame, 0x55]
+    elif hack == 'add_two_bytes':
+        frame = [*frame, 0x55, 0x56]
+    elif hack == 'miss_one_byte':
+        frame = frame[:-1]
+    crc = _crc16(frame)
+    if hack == 'corrupt_crc':
+        crc = (crc + 1) & 0xFFFF
+    frame = [*frame, crc & 0x00FF, crc >> 8]
+    if hack == 'serial_overflow':
+        frame.extend([0xFF] * 260)
+    return frame
+
 
 class Modbus:
     """Modbus class:
@@ -723,153 +833,11 @@ class Modbus:
         :raises serial.SerialException: Serial port is missing, busy,
                                         or can not be configured.
         """       
-        # Modbus broadcast address
-        BROADCAST_ADDR = 0
-        # Allowed modbus address range
-        MODBUS_ADDR_RANGE = range(0, 247 + 1)
-        # Allowed values' range
-        DATA_RANGE = range(0, 0xFFFF + 1)
-        # Registers' address range
-        REG_ADDR_RANGE = range(0, 0xFFFF + 1)
-        # Maximum number of registers that can be write in a single operation
-        MAX_WRITE_LENGTH = 123   
-        # Allowed nb of registers to be read (function 03, 04 and 23)
-        NB_REG_READ_RANGE = range(1, 125 + 1)
-
-        if device_addr not in MODBUS_ADDR_RANGE:
-            raise ValueError(f"Modbus address shall be in [0..247]")
-        if device_addr == BROADCAST_ADDR and instr not in [5, 6, 16, 22]:
-            raise ValueError(f"Unsupported Modbus instruction {instr} "
-                             "in broadcast")
-        if mode not in ['legacy','fast']:
-            raise ValueError(f"Unsupported value {mode} for mode parameter")
-        if hack not in [None, 'bad_parity', 'bad_baudrate', 'serial_overflow', 'corrupt_crc', 'add_one_byte',
-                        'add_two_bytes', 'miss_one_byte']:
-            raise ValueError(f"Unsupported value {hack} for hack parameter")
-        if 'reg_addr' in kwargs and kwargs['reg_addr'] not in REG_ADDR_RANGE:
-            raise ValueError(f"reg_addr {kwargs['reg_addr']} "
-                             f"is not in {REG_ADDR_RANGE}")
-        if 'nb_reg' in kwargs and kwargs['nb_reg'] not in NB_REG_READ_RANGE:
-            raise ValueError(f"quantity of registers {kwargs['nb_reg']} "
-                             f"is not in  {NB_REG_READ_RANGE}")
-        
-        if 'value' in kwargs and kwargs['value'] not in DATA_RANGE:
-            raise ValueError(f"Value {kwargs['value']} "
-                             f"is not in {DATA_RANGE}")
-        if 'and_mask' in kwargs and kwargs['and_mask'] not in DATA_RANGE:
-            raise ValueError(f"Value {kwargs['and_mask']} "
-                             f"is not in {DATA_RANGE}")
-        if 'or_mask' in kwargs and kwargs['or_mask'] not in DATA_RANGE:
-            raise ValueError(f"Value {kwargs['or_mask']} "
-                             f"is not in {DATA_RANGE}")
-        if 'data' in kwargs:
-            if kwargs['data'] == None:
-                raise ValueError("data = None")
-            # If data is an int
-            if isinstance (kwargs['data'], int):
-                if kwargs['data'] not in DATA_RANGE:
-                    raise ValueError(f"data = {kwargs['data']} "
-                                f"is not in {DATA_RANGE}")
-            # If data is a list of int
-            else:
-                if len(kwargs['data']) == 0:
-                    raise ValueError("No value to write")
-                if len(kwargs['data']) > MAX_WRITE_LENGTH:
-                    raise ValueError(f"Data lenght > {MAX_WRITE_LENGTH}")
-                for i, word in enumerate(kwargs['data']):
-                    if word not in DATA_RANGE:
-                        raise ValueError(f"data[{i}] = {word} that "
-                                        f"is not in {DATA_RANGE}")
-
-        # Serial timeout management
+        _check_request(device_addr, instr, mode, hack, kwargs)
         # Not fine but does not increase significantly the execution time
         self._set_serial_timeout(self.default_timeout if timeout is None else timeout)
-        
-        # Modbus frame construction
-        tx_data = [device_addr, instr]
-        # 3: Read holding registers / 4: Read input registers
-        if instr in [3,4]:
-            tx_data.extend(_word2bytes(kwargs['reg_addr']))
-            tx_data.extend(_word2bytes(kwargs['nb_reg']))
-        # 5: Force single coil / 6: Preset single register
-        elif instr in [5,6]:
-            tx_data.extend(_word2bytes(kwargs['reg_addr']))
-            tx_data.extend(_word2bytes(kwargs['data']))
-        # 8: Diagnostics
-        elif instr == 8:
-            subfunction = kwargs['subfunction']
-            # Subfunction 0: Query data
-            if subfunction == 0:                  
-                value = kwargs['value']
-            # Subfunction 1: Restart communication option
-            # Subfunction 2: Return diagnostic register
-            # Subfunction 4: Force listen only mode
-            # subfunction 10: Clear counters and Diagnostic registers
-            # Subfonctions 11 to 18: Return a message counter     
-            # Subfunction 20: Clear overrun counter and flag            
-            elif subfunction in [1, 2, 4, 10, 20, *range (11,19)]:
-                value = 0
-            else:
-                raise ValueError(f"Unsuported subfunction {subfunction}")
-            
-            tx_data.extend(_word2bytes(subfunction))
-            tx_data.extend(_word2bytes(value))
+        tx_data = _add_crc([device_addr, instr, *_request_data(instr, kwargs)], hack)
 
-        # 11: Get comm event count / 12: Get comm event log / 17: Report slave ID
-        elif instr in [11, 12, 17]:  
-            pass
-
-        # 16: write registers
-        elif instr == 16:       
-            data = kwargs['data']   # Raise an exception if data key not in kwargs
-            tx_data.extend(_word2bytes(kwargs['reg_addr']))
-            nb_reg = len(data)
-            if nb_reg > MAX_WRITE_LENGTH:
-                raise ValueError(f"Data length is > {MAX_WRITE_LENGTH}")
-            # Quantity of registers
-            tx_data.append(0)                   # MSB is always 0
-            tx_data.append(nb_reg)
-            # Byte count
-            tx_data.append(2 * nb_reg)
-            for value in data:
-                tx_data.extend(_word2bytes(value))
-        
-        # 22: Mask write register
-        elif instr == 22:
-            tx_data.extend(_word2bytes(kwargs['reg_addr']))
-            tx_data.extend(_word2bytes(kwargs['and_mask']))
-            tx_data.extend(_word2bytes(kwargs['or_mask']))
-
-        # 43: Read device identification
-        elif instr == 43:      
-            tx_data.append(kwargs['mei_type'])
-            tx_data.append(kwargs['idcode'])
-            tx_data.append(kwargs['object_id'])
-
-        else:
-            raise ValueError(f"Unsuported instruction: {instr}")
-
-        # Frame hacks:
-        # Add one byte to the tx_data list
-        if hack == 'add_one_byte':  tx_data.append(0x55)
-        # Add two bytes to the tx_data list
-        if hack == 'add_two_bytes': tx_data.extend([0x55, 0x56])
-        # Remove the last byte of the tx_data list 
-        if hack == 'miss_one_byte': del tx_data[-1]
-
-        # Add CRC bytes to the Modbus frame to be send
-        crc = _crc16(tx_data)  
-
-        # CRC hack:
-        if hack == 'corrupt_crc': crc += 1
-        tx_data.extend((crc & 0x00FF,crc >> 8))
-
-        # Serial overflow hack:
-        if hack == 'serial_overflow': 
-            for i in range(260):
-                tx_data.append(0xFF)
-
-        # Send the frame
         if hack in ['bad_parity', 'bad_baudrate']:
             self._send_with_bad_setting(tx_data, hack)
         else:
@@ -880,30 +848,28 @@ class Modbus:
             time.sleep(len(tx_data) * self._char_time + self.t35)
             return None
 
-        # Frame reception
         rx_data = self._receive_frame(mode)
-        # frame integrity verification
         self._frame_check(device_addr, instr, rx_data)
-        # Frame decoding according to instruction
-        if rx_data[1] in [5, 6, 16]:
+        return self._decode_response(instr, rx_data, tx_data, kwargs)
+
+    def _decode_response(self, instr: int, rx_data: list, tx_data: list, args: dict):
+        """Return the content of a response that has been checked by _frame_check."""
+        if instr in [3, 4]:
+            return self._decode_instr_3_4(rx_data, args['nb_reg'])
+        if instr in [5, 6, 16]:
             return self._decode_instr_5_6_16(rx_data, tx_data)
-        if rx_data[1] in [3,4]:
-            return self._decode_instr_3_4(rx_data, kwargs['nb_reg'])
-        if rx_data[1] == 8:
-            return self._decode_instr_8(rx_data, kwargs['subfunction'])
-        if rx_data[1] == 11:
+        if instr == 8:
+            return self._decode_instr_8(rx_data, args['subfunction'])
+        if instr == 11:
             return self._decode_instr_11(rx_data)
-        if rx_data[1] == 12:
-           return self._decode_instr_12(rx_data)
-        if rx_data[1] == 17:
+        if instr == 12:
+            return self._decode_instr_12(rx_data)
+        if instr == 17:
             return self._decode_instr_17(rx_data)
-        if rx_data[1] == 22:
+        if instr == 22:
             return self._decode_instr_22(rx_data, tx_data)
-        if rx_data[1] == 43:
-            return self._decode_instr_43(rx_data, kwargs['idcode'])
-        # Received instruction is not implemented at reception side 
-        raise ValueError("Instruction not allowed")
-    
+        return self._decode_instr_43(rx_data, args['idcode'])
+
     def _report(self, **items):
         """Give a feedback to the handler, and log it without the keys."""
         if "Sent" in items:
@@ -1109,7 +1075,7 @@ class Modbus:
                 raise InvalidResponseError("Next object id error")
             number_of_objects = rx_data[7]
             object_position = 8                     # First object ID position in rx_data is on byte 8
-            object_dict = {}
+            object_dict: dict = {}
             for i in range(0, number_of_objects):
                 if len(rx_data) < object_position + 4:      # Object id, object length and CRC
                     self._report(Event = "Frame_lenght_error", Received = rx_data)
