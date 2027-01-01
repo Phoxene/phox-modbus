@@ -42,6 +42,7 @@ Exceptions handling:
 import logging
 import threading
 import time
+from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any, Callable, List, Optional, Sequence
 
@@ -150,6 +151,41 @@ class NoResponseError(MasterReportedError):
 
 class InvalidResponseError(MasterReportedError):
     """The response does not fulfill the Modbus standard."""
+
+@dataclass(frozen = True)
+class CommEventCounter:
+    """Response of :meth:`Modbus.get_comm_event_counter`.
+
+    :ivar status: Status word. 0xFFFF if the device is still processing a command, 0 otherwise.
+    :ivar event_count: Number of requests completed successfully.
+    """
+    status: int
+    event_count: int
+
+@dataclass(frozen = True)
+class CommEventLog:
+    """Response of :meth:`Modbus.get_comm_event_log`.
+
+    :ivar status: Status word. 0xFFFF if the device is still processing a command, 0 otherwise.
+    :ivar event_count: Number of requests completed successfully.
+    :ivar message_count: Number of messages processed.
+    :ivar events: Event bytes (64 at most), the most recent one first.
+    """
+    status: int
+    event_count: int
+    message_count: int
+    events: List[int]
+
+@dataclass(frozen = True)
+class ServerId:
+    """Response of :meth:`Modbus.report_server_id`.
+
+    :ivar server_id: Identifier of the device. Its content depends on the device:
+                     a text (``server_id.decode("ascii")``) or a number (``server_id[0]``) for example.
+    :ivar running: True if the run indicator status is ON.
+    """
+    server_id: bytes
+    running: bool
 
 BROADCAST_ADDR = 0
 MODBUS_ADDR_RANGE = range(0, 247 + 1)
@@ -733,13 +769,16 @@ class Modbus:
                              timeout = timeout, mode = mode, hack = hack))
 
     def get_comm_event_log(self, device_addr: int, *,
-                           timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None) -> dict:
+                           timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None) -> CommEventLog:
         """Implements Modbus function 12: Get comm event log.
 
         :param device_addr: Modbus slave address of the device (1 to 247).
 
-        :returns: 'Status' (int), 'Event count' (int), 'Message count' (int), 'Events' (list of int, max 64).
-        :rtype: dict
+        :returns: Status, number of events and messages, last events.
+        :rtype: CommEventLog
+
+        .. versionchanged:: 2.0
+            Returns an object instead of a dict.
         
         :raises ValueError: Arguments are out of range.
         :raises ModbusError: Modbus protocol error
@@ -750,13 +789,16 @@ class Modbus:
         return(self._request(device_addr = device_addr, instr = 12, timeout = timeout, mode = mode, hack = hack))
 
     def get_comm_event_counter(self, device_addr: int, *,
-                               timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None) -> dict:
+                               timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None) -> CommEventCounter:
         """Implements Modbus function 11: Get comm event counter.
 
         :param device_addr: Modbus slave address of the device (1 to 247).
 
-        :returns: 'Status' (int), 'Event count' (int).
-        :rtype: dict
+        :returns: Status and number of events.
+        :rtype: CommEventCounter
+
+        .. versionchanged:: 2.0
+            Returns an object instead of a dict.
         
         :raises ValueError: Arguments are out of range.
         :raises ModbusError: Modbus protocol error
@@ -768,15 +810,16 @@ class Modbus:
 
 
     def report_server_id(self, device_addr: int, *,
-                         timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None) -> dict:
+                         timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None) -> ServerId:
         """Implements Modbus function 17: Report server ID.
 
         :param device_addr: Modbus slave address of the device (1 to 247).
 
-        :returns: 'Server ID', 'Run indicator status' ('ON' or 'OFF').
-            Server ID is a str for historical firmwares (several bytes)
-            and an int (0 to 255) for firmwares that return an 8-bit ID.
-        :rtype: dict
+        :returns: Identifier and run indicator of the device.
+        :rtype: ServerId
+
+        .. versionchanged:: 2.0
+            Returns an object instead of a dict.
         
         :raises ValueError: Arguments are out of range.
         :raises ModbusError: Modbus protocol error
@@ -987,17 +1030,15 @@ class Modbus:
         self._report(Event = "Frame_OK", Received = rx_data)
         return((rx_data[4] << 8) + rx_data[5])
     
-    def _decode_instr_11(self, rx_data : list) -> dict:
+    def _decode_instr_11(self, rx_data : list) -> CommEventCounter:
         if len(rx_data) != 8:
             self._report(Event = "Frame_lenght_error", Received = rx_data)
             raise InvalidResponseError("Frame lenght error")
         self._report(Event = "Frame_OK", Received = rx_data)
-        dict = {}
-        dict["Status"] = (rx_data[2] << 8) + rx_data[3]
-        dict["Event count"] = (rx_data[4] << 8) + rx_data[5]
-        return(dict)
+        return CommEventCounter(status = (rx_data[2] << 8) + rx_data[3],
+                                event_count = (rx_data[4] << 8) + rx_data[5])
 
-    def _decode_instr_12(self, rx_data : list) -> dict:
+    def _decode_instr_12(self, rx_data : list) -> CommEventLog:
         # According to the Modbus specification, Event count is not the number
         # of recorded event but the number of successful message completion
         byte_count = rx_data[2]
@@ -1007,37 +1048,23 @@ class Modbus:
             raise InvalidResponseError("Frame lenght error")
         self._report(Event = "Frame_OK", Received = rx_data)
         nb_events = byte_count - 6
-        dict = {}
-        dict["Status"] = (rx_data[3] << 8) + rx_data[4]
-        dict["Event count"] = (rx_data[5] << 8) + rx_data[6]
-        dict["Message count"] = (rx_data[7] << 8) + rx_data[8]
-        dict["Events"] = rx_data[9 : 9 + nb_events]
-        return(dict)
+        return CommEventLog(status = (rx_data[3] << 8) + rx_data[4],
+                            event_count = (rx_data[5] << 8) + rx_data[6],
+                            message_count = (rx_data[7] << 8) + rx_data[8],
+                            events = rx_data[9 : 9 + nb_events])
     
-    def _decode_instr_17(self, rx_data : list) -> dict:
+    def _decode_instr_17(self, rx_data : list) -> ServerId:
         byte_count = rx_data[2]
         # The run indicator status is always present (1 byte)
         if byte_count < 1 or len(rx_data) != byte_count + 5:
             self._report(Event = "Frame_lenght_error", Received = rx_data)
             raise InvalidResponseError("Frame lenght error")
         id_length = byte_count - 1
-        if rx_data[byte_count + 2] == 0:
-            run_indicator_status = "OFF"
-        elif rx_data[byte_count + 2] == 0xFF:
-            run_indicator_status = "ON"
-        else:
+        if rx_data[byte_count + 2] not in [0x00, 0xFF]:
             self._report(Event = "Unexpected_content", Received = rx_data)
             raise InvalidResponseError("Unexpected value for run indicator status field")
         self._report(Event = "Frame_OK", Received = rx_data)
-        dict = {}
-        if id_length == 1:
-            # New firmwares: 8-bit numeric ID
-            dict["Server ID"] = rx_data[3]
-        else:
-            # Historical firmwares: ID is a string
-            dict["Server ID"] = ''.join(chr(c) for c in rx_data[3 : 3 + id_length])
-        dict["Run indicator status"] = run_indicator_status
-        return(dict)
+        return ServerId(server_id = bytes(rx_data[3 : 3 + id_length]), running = rx_data[byte_count + 2] == 0xFF)
 
     def _decode_instr_22(self, rx_data : list, tx_data: list) -> None:
         if len(rx_data)!= 10:

@@ -54,13 +54,13 @@ class TestResponses(unittest.TestCase):
 
     def test_accepted(self):
         for name, frame, expected in (
-                ("get_comm_event_counter", [1, 11, 0, 0, 1, 2], {"Status": 0, "Event count": 258}),
+                ("get_comm_event_counter", [1, 11, 0, 0, 1, 2], modbus.CommEventCounter(0, 258)),
                 ("get_comm_event_log", [1, 12, 8, 0, 0, 0, 1, 0, 2, 64, 4],
-                 {"Status": 0, "Event count": 1, "Message count": 2, "Events": [64, 4]}),
+                 modbus.CommEventLog(0, 1, 2, [64, 4])),
                 ("get_comm_event_log", [1, 12, 6, 0, 0, 0, 1, 0, 2],
-                 {"Status": 0, "Event count": 1, "Message count": 2, "Events": []}),
-                ("report_server_id", [1, 17, 4, *b"Sx4", 0xFF], {"Server ID": "Sx4", "Run indicator status": "ON"}),
-                ("report_server_id", [1, 17, 2, 7, 0], {"Server ID": 7, "Run indicator status": "OFF"})):
+                 modbus.CommEventLog(0, 1, 2, [])),
+                ("report_server_id", [1, 17, 4, *b"Sx4", 0xFF], modbus.ServerId(b"Sx4", True)),
+                ("report_server_id", [1, 17, 2, 7, 0], modbus.ServerId(b"\x07", False))):
             with self.subTest(name = name, frame = frame):
                 self.assertEqual(getattr(link_with(with_crc(frame)), name)(1), expected)
 

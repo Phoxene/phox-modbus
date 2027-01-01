@@ -111,8 +111,9 @@ Identify a device
 
 .. code-block:: python
 
-    print(link.report_server_id(DEVICE))
-    # {'Server ID': 12, 'Run indicator status': 'ON'}
+    response = link.report_server_id(DEVICE)
+    print(response.server_id, response.running)
+    # b'\x0c' True
 
     print(link.read_device_id(DEVICE))
     # {'VendorName': 'PHOXENE', 'ProductCode': '...', 'MajorMinorRevision': '...'}

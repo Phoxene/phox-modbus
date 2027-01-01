@@ -10,6 +10,12 @@ Modbus class
     :show-inheritance:
     :member-order: bysource
 
+Responses
+=========
+.. autoclass:: phox_modbus.modbus.CommEventCounter
+.. autoclass:: phox_modbus.modbus.CommEventLog
+.. autoclass:: phox_modbus.modbus.ServerId
+
 .. _exceptions:
 
 Exceptions
