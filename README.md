@@ -23,16 +23,14 @@ pip install phox-modbus
 ```python
 from phox_modbus import modbus
 
-DEVICE = 1                              # Modbus address of the device
+DEVICE = 1                                  # Modbus address of the device
 
-link = modbus.Modbus(port="COM3")       # On Linux: "/dev/ttyUSB0" for example
-try:
-    values = link.read_registers(DEVICE, reg_addr=0, nb_reg=4)
-    print(values)                       # List of 4 integers (0 to 65535)
-except modbus.ModbusError as exc:
-    print(f"Modbus error: {exc}")
-finally:
-    link.close()
+with modbus.Modbus(port="COM3") as link:    # On Linux: "/dev/ttyUSB0" for example
+    try:
+        values = link.read_registers(DEVICE, reg_addr=0, nb_reg=4)
+        print(values)                       # List of 4 integers (0 to 65535)
+    except modbus.ModbusError as exc:
+        print(f"Modbus error: {exc}")
 ```
 
 # Documentation

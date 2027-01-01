@@ -40,6 +40,7 @@ Exceptions handling:
 """
 
 import logging
+import threading
 import time
 from importlib.metadata import PackageNotFoundError, version
 
@@ -154,8 +155,14 @@ class Modbus:
     Open a serial based Modbus link.
     Give standard methods for Modbus functions.
 
-    One request is processed at a time: the same link shall not be used
-    by several threads simultaneously.
+    The link can be used in a ``with`` statement, that closes it at the end.
+
+    The same link can be used by several threads: one request is processed at a time, the other ones
+    wait for their turn. A sequence of requests (read then write for example) is not protected:
+    another thread can send a request in between.
+
+    .. versionadded:: 1.3
+        ``with`` statement and use by several threads.
     
     .. note::
         A feedback (sent and received frames...) is provided by registering
@@ -185,6 +192,8 @@ class Modbus:
                  parity: str = 'even',
                  max_serial_latency = 0.001
                  ):   
+        # Held during a request. Reentrant: a feedback handler can use the link
+        self._lock = threading.RLock()
         self.serial_link = serial.Serial(port = port,
                                          stopbits = serial.STOPBITS_ONE,
                                          bytesize = serial.EIGHTBITS,
@@ -211,8 +220,9 @@ class Modbus:
     def parity(self, parity):
         if parity not in ['odd', 'even']:
             raise ValueError ('parity parameter shall be "odd" or "even"')
-        self._parity = parity
-        self.serial_link.parity = parity_dict[parity]
+        with self._lock:
+            self._parity = parity
+            self.serial_link.parity = parity_dict[parity]
 
     @property
     def baudrate(self):
@@ -223,9 +233,10 @@ class Modbus:
     
     @baudrate.setter
     def baudrate(self, baudrate):
-        self.serial_link.baudrate = baudrate
-        self.t15 = max(1.5 * (11 / baudrate), self.max_serial_latency)
-        self.t35 = max(3.5 * (11 / baudrate), 2 * self.max_serial_latency)
+        with self._lock:
+            self.serial_link.baudrate = baudrate
+            self.t15 = max(1.5 * (11 / baudrate), self.max_serial_latency)
+            self.t35 = max(3.5 * (11 / baudrate), 2 * self.max_serial_latency)
 
     @property
     def timeout(self):
@@ -237,8 +248,9 @@ class Modbus:
 
     @timeout.setter
     def timeout(self, timeout):
-        self._set_serial_timeout(timeout)
-        self.default_timeout = timeout
+        with self._lock:
+            self._set_serial_timeout(timeout)
+            self.default_timeout = timeout
 
     def _set_serial_timeout(self, timeout):
         if not isinstance (timeout, (int, float)):
@@ -287,6 +299,15 @@ class Modbus:
     def close (self) -> None:
         """Close the Modbus link."""
         self.serial_link.close()
+
+    def __enter__(self):
+        """Open the Modbus link, if it is not already open and if its port is known."""
+        if self.serial_link.port is not None and not self.is_open:
+            self.open()
+        return self
+
+    def __exit__(self, *args) -> None:
+        self.close()
 
     def read_registers(self, 
                        device_addr: int, 
@@ -629,7 +650,8 @@ class Modbus:
     def _request(self, device_addr: int, instr: int, **kwargs):
         """Process a request and complete the Modbus errors with its address and its function."""
         try:
-            return self._process_request(device_addr, instr, **kwargs)
+            with self._lock:
+                return self._process_request(device_addr, instr, **kwargs)
         except ModbusError as exc:
             exc.device_addr = device_addr
             exc.function = instr

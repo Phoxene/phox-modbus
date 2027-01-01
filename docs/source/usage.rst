@@ -9,22 +9,25 @@ Read registers
 
     from phox_modbus import modbus
 
-    DEVICE = 1                              # Modbus address of the device
+    DEVICE = 1                                  # Modbus address of the device
 
-    link = modbus.Modbus(port="COM3")       # On Linux: "/dev/ttyUSB0" for example
-    try:
-        values = link.read_registers(DEVICE, reg_addr=0, nb_reg=4)
-        print(values)                       # List of 4 integers (0 to 65535)
-    except modbus.ModbusError as exc:
-        print(f"Modbus error: {exc}")
-    finally:
-        link.close()
+    with modbus.Modbus(port="COM3") as link:    # On Linux: "/dev/ttyUSB0" for example
+        try:
+            values = link.read_registers(DEVICE, reg_addr=0, nb_reg=4)
+            print(values)                       # List of 4 integers (0 to 65535)
+        except modbus.ModbusError as exc:
+            print(f"Modbus error: {exc}")
 
-The link is opened at 19200 bauds with an even parity by default. Other settings can be given:
+The port is closed at the end of the ``with`` block, even if an error occurs.
+
+The link is opened at 19200 bauds with an even parity by default. Other settings can be given.
+Without ``with``, the link shall be closed with ``link.close()``:
 
 .. code-block:: python
 
     link = modbus.Modbus(port="COM3", baudrate=9600, parity="odd", timeout=0.5)
+
+The next examples use this link.
 
 Write registers
 ===============

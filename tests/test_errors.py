@@ -2,6 +2,8 @@
 """ Error handling tests. No serial port is required.
 
 """
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -202,6 +204,66 @@ class TestSettings(unittest.TestCase):
 
     def test_version(self):
         self.assertIsInstance(modbus.__version__, str)
+
+class TestSharing(unittest.TestCase):
+    def test_with(self):
+        with mock.patch.object(serial.Serial, "open", autospec = True) as opened, \
+             mock.patch.object(serial.Serial, "close", autospec = True) as closed:
+            with modbus.Modbus() as link:               # No port: nothing to open
+                self.assertEqual(opened.call_count, 0)
+                link.open("COM_A")
+            self.assertEqual((opened.call_count, closed.call_count), (1, 1))
+            with link as same:                          # Opened again on the same port
+                self.assertIs(same, link)
+            self.assertEqual((opened.call_count, closed.call_count), (2, 2))
+            with self.assertRaises(ZeroDivisionError):
+                with link:
+                    1 / 0
+            self.assertEqual(closed.call_count, 3)
+
+    def test_threads(self):
+        """Each thread receives the response to its own request."""
+        class Device(FakeSerial):
+            def write(self, data):
+                self.frame = bytes(with_crc([data[0], 3, 2, data[2], data[3]]))
+                time.sleep(0.0005)                      # Gives the other threads a chance to interfere
+
+        link = link_with([])
+        link.serial_link = Device([])
+        errors = []
+        def work(device_addr):
+            try:
+                for reg_addr in range(device_addr * 256, device_addr * 256 + 10):
+                    value = link.read_register(device_addr, reg_addr)
+                    if value != reg_addr:
+                        errors.append((reg_addr, value))
+            except Exception as exc:
+                errors.append(exc)
+        threads = [threading.Thread(target = work, args = (addr,)) for addr in range(1, 9)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(20)
+        self.assertEqual(errors, [])
+
+    def test_request_in_feedback(self):
+        """A feedback handler can use the link, and the link is released after an error."""
+        link = link_with(2 * [1, 3, 2, 0, 100, 185, 175])
+        values = []
+        def handler(**items):
+            if "Received" in items and not values:
+                values.append(None)
+                values.append(link.read_register(1, 0))
+        link.register_feedback_handler(handler)
+        self.assertEqual(link.read_register(1, 0), 100)
+        self.assertEqual(values, [None, 100])
+        with self.assertRaises(modbus.NoResponseError):
+            link.read_register(1, 0)
+        free = []
+        thread = threading.Thread(target = lambda: free.append(link._lock.acquire(timeout = 1)))
+        thread.start()
+        thread.join()
+        self.assertEqual(free, [True])
 
 class TestErrors(unittest.TestCase):
     OBJECTS = [0, 3, *b"ABC", 1, 2, *b"DE"]
