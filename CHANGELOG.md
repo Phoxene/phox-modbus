@@ -1,5 +1,5 @@
 
-## [1.3.0]
+## [1.3.0] - 2027-01-01
 - ModbusError: add the device_addr, function and exception_code attributes
 - Log the frames and the events with the standard logging module ("phox_modbus" logger, DEBUG level). The keys are hidden
 - Modbus: can be used in a with statement, and by several threads
