@@ -3,6 +3,8 @@
 - ModbusError: add the device_addr, function and exception_code attributes
 - Log the frames and the events with the standard logging module ("phox_modbus" logger, DEBUG level). The keys are hidden
 - Modbus: can be used in a with statement, and by several threads
+- **An unknown argument (a misspelled one for example) raises a TypeError. It was ignored**
+- write_registers: an empty list raises a ValueError. The invalid request was sent to the device
 
 ## [1.2.3] - 2027-01-01
 - Minor corrections

@@ -43,6 +43,7 @@ import logging
 import threading
 import time
 from importlib.metadata import PackageNotFoundError, version
+from typing import Optional
 
 import serial
 
@@ -163,12 +164,15 @@ class Modbus:
 
     .. versionadded:: 1.3
         ``with`` statement and use by several threads.
+
+    .. versionchanged:: 1.3
+        An unknown argument raises a TypeError. It was ignored.
     
     .. note::
         A feedback (sent and received frames...) is provided by registering
         a function using the register_feedback_handler method
 
-    All the methods that send a request also accept the following keyword arguments:
+    All the methods that send a request also accept the following arguments, that shall be named:
 
     * timeout (float): read timeout in seconds, for this request only.
     * mode (str): 'fast' (default) or 'legacy'. The fast mode computes the length of the
@@ -313,7 +317,8 @@ class Modbus:
                        device_addr: int, 
                        reg_addr: int, 
                        nb_reg: int = 1,
-                       **kwargs 
+                       *,
+                       timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None
                        ) -> list:
         """Implements Modbus function 03: Read holding registers.
 
@@ -331,12 +336,13 @@ class Modbus:
                                         or can not be configured.
         """       
         return(self._request(device_addr = device_addr, instr = 3,
-                             reg_addr = reg_addr, nb_reg = nb_reg, **kwargs))
+                             reg_addr = reg_addr, nb_reg = nb_reg, timeout = timeout, mode = mode, hack = hack))
 
     def read_register(self, 
                        device_addr: int, 
                        reg_addr: int,
-                       **kwargs
+                       *,
+                       timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None
                        ) -> int:
         """Implements Modbus function 03: Read holding registers, for a single register.
 
@@ -353,14 +359,15 @@ class Modbus:
                                         or can not be configured.
         """            
         return(self._request(device_addr = device_addr, instr = 3,
-                             reg_addr = reg_addr, nb_reg = 1, **kwargs)[0])
+                             reg_addr = reg_addr, nb_reg = 1, timeout = timeout, mode = mode, hack = hack)[0])
 
     def write_single_coil(self,
                           device_addr: int,
                           coil_addr: int,
                           state: str,
                           f_key = None,
-                          **kwargs
+                          *,
+                          timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None
                           ) -> None:
         """Implements Modbus function 05: Force single coil.
 
@@ -382,13 +389,14 @@ class Modbus:
         if state == 'KEY' and f_key is None:
             raise ValueError("f_key parameter is missing")
         self._request(device_addr = device_addr, instr = 5, 
-                      reg_addr = coil_addr, data =  state_dict[state], **kwargs)
+                      reg_addr = coil_addr, data =  state_dict[state], timeout = timeout, mode = mode, hack = hack)
 
     def write_register(self,
                        device_addr: int,
                        reg_addr: int,
                        value: int,
-                       **kwargs
+                       *,
+                       timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None
                        ) -> None:       
         """Implements Modbus function 06: Preset single register.
 
@@ -404,14 +412,15 @@ class Modbus:
                                         or can not be configured.
         """          
         self._request(device_addr = device_addr, instr = 6, 
-                      reg_addr = reg_addr, data = value, **kwargs)
+                      reg_addr = reg_addr, data = value, timeout = timeout, mode = mode, hack = hack)
 
     def mask_write_register(self,
                        device_addr: int,
                        reg_addr: int,
                        and_mask: int,
                        or_mask: int,
-                       **kwargs
+                       *,
+                       timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None
                        ) -> None:       
         """Implements Modbus function 22: Mask write register.
 
@@ -435,9 +444,10 @@ class Modbus:
                                         or can not be configured.
         """          
         self._request(device_addr = device_addr, instr = 22, 
-                      reg_addr = reg_addr, and_mask = and_mask, or_mask = or_mask, **kwargs)
+                      reg_addr = reg_addr, and_mask = and_mask, or_mask = or_mask, timeout = timeout, mode = mode, hack = hack)
 
-    def query_data(self, device_addr: int, value: int, **kwargs) -> int:
+    def query_data(self, device_addr: int, value: int, *,
+                   timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None) -> int:
         """Implements Modbus function 08 > Sub-function 00: Query data.
 
         :param device_addr: Modbus slave address of the device (1 to 247).
@@ -453,9 +463,10 @@ class Modbus:
                                         or can not be configured.
         """                     
         return(self._request(device_addr = device_addr, instr = 8,
-                              subfunction = 0, value = value, **kwargs))
+                              subfunction = 0, value = value, timeout = timeout, mode = mode, hack = hack))
 
-    def restart_communication(self, device_addr: int, **kwargs) -> None:
+    def restart_communication(self, device_addr: int, *,
+                              timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None) -> None:
         """Implements Modbus function 08 > Sub-function 01: Restart communication.
 
         This is the only request that ends the listen only mode (see force_listen_only).
@@ -473,9 +484,10 @@ class Modbus:
                                         or can not be configured.
         """   
         self._request(device_addr = device_addr,
-                             instr = 8, subfunction = 1, **kwargs)
+                             instr = 8, subfunction = 1, timeout = timeout, mode = mode, hack = hack)
 
-    def return_diag_register(self, device_addr: int, **kwargs) -> int:
+    def return_diag_register(self, device_addr: int, *,
+                             timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None) -> int:
         """Implements Modbus function 08 > Sub-function 02: Return diagnostic register.
 
         :param device_addr: Modbus slave address of the device (1 to 247).
@@ -490,9 +502,10 @@ class Modbus:
                                         or can not be configured.
         """   
         return self._request(device_addr = device_addr,
-                             instr = 8, subfunction = 2, **kwargs)
+                             instr = 8, subfunction = 2, timeout = timeout, mode = mode, hack = hack)
 
-    def force_listen_only(self, device_addr: int, **kwargs) -> None:
+    def force_listen_only(self, device_addr: int, *,
+                          timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None) -> None:
         """Implements Modbus function 08 > Sub-function 04: Force listen only.
 
         The device stops answering until its communication is restarted (see restart_communication).
@@ -512,11 +525,12 @@ class Modbus:
         """   
         try:
             self._request(device_addr = device_addr,
-                                 instr = 8, subfunction = 4, **kwargs)
+                                 instr = 8, subfunction = 4, timeout = timeout, mode = mode, hack = hack)
         except NoResponseError:
             pass        # Normal case: the device does not answer
 
-    def diag_read(self, device_addr: int, subfunction: int, **kwargs) -> int:
+    def diag_read(self, device_addr: int, subfunction: int, *,
+                  timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None) -> int:
         """Implements Modbus function 08 > Sub-functions 11 to 18: Return counters.
         
         :param device_addr: Modbus slave address of the device (1 to 247).
@@ -535,9 +549,10 @@ class Modbus:
                                         or can not be configured.
         """        
         return self._request(device_addr = device_addr,
-                             instr = 8, subfunction = subfunction, **kwargs)
+                             instr = 8, subfunction = subfunction, timeout = timeout, mode = mode, hack = hack)
 
-    def clear_overrun(self, device_addr: int, **kwargs) -> None:
+    def clear_overrun(self, device_addr: int, *,
+                      timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None) -> None:
         """Implements Modbus function 08 > Sub-function 20: Clear overrun counter and flag.
 
         :param device_addr: Modbus slave address of the device (1 to 247).
@@ -549,19 +564,20 @@ class Modbus:
                                         or can not be configured.
         """   
         self._request(device_addr = device_addr,
-                             instr = 8, subfunction = 20, **kwargs)
+                             instr = 8, subfunction = 20, timeout = timeout, mode = mode, hack = hack)
 
     def write_registers(self,
                         device_addr: int, 
                         reg_addr: int, 
                         values: list, 
-                        **kwargs
+                        *,
+                        timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None
                         ) -> None:          
         """Implements Modbus function 16: Write multiple registers.
         
         :param device_addr: Modbus slave address of the device (1 to 247).
         :param reg_addr: First register's address (0x0000 to 0xFFFF).
-        :param values: List of values to write (0x0000 to 0xFFFF, 123 values max).
+        :param values: List of values to write (0x0000 to 0xFFFF, 1 to 123 values).
 
         :raises ValueError: Arguments are out of range.
         :raises ModbusError: Modbus protocol error
@@ -570,9 +586,10 @@ class Modbus:
                                         or can not be configured.
         """         
         return(self._request(device_addr = device_addr, instr = 16,
-                              reg_addr = reg_addr, data = values, **kwargs))
+                              reg_addr = reg_addr, data = values, timeout = timeout, mode = mode, hack = hack))
     
-    def read_device_id(self, device_addr: int, idcode = 1, object_id = 0, **kwargs) -> dict:
+    def read_device_id(self, device_addr: int, idcode = 1, object_id = 0, *,
+                       timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None) -> dict:
         """Implements Modbus function 43 > MEI 14: Read device identification.
 
         A response split into several frames ('more follows') is not supported.
@@ -594,9 +611,10 @@ class Modbus:
         """        
         return(self._request(device_addr = device_addr, instr = 43,
                              mei_type = 14, idcode = idcode, object_id = object_id,
-                             **kwargs))
+                             timeout = timeout, mode = mode, hack = hack))
 
-    def get_comm_event_log(self, device_addr: int, **kwargs) -> dict:
+    def get_comm_event_log(self, device_addr: int, *,
+                           timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None) -> dict:
         """Implements Modbus function 12: Get comm event log.
 
         :param device_addr: Modbus slave address of the device (1 to 247).
@@ -610,9 +628,10 @@ class Modbus:
         :raises serial.SerialException: Serial port is missing, busy,
                                         or can not be configured.
         """        
-        return(self._request(device_addr = device_addr, instr = 12, **kwargs))
+        return(self._request(device_addr = device_addr, instr = 12, timeout = timeout, mode = mode, hack = hack))
 
-    def get_comm_event_counter(self, device_addr: int, **kwargs) -> dict:
+    def get_comm_event_counter(self, device_addr: int, *,
+                               timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None) -> dict:
         """Implements Modbus function 11: Get comm event counter.
 
         :param device_addr: Modbus slave address of the device (1 to 247).
@@ -626,10 +645,11 @@ class Modbus:
         :raises serial.SerialException: Serial port is missing, busy,
                                         or can not be configured.
         """        
-        return(self._request(device_addr = device_addr, instr = 11, **kwargs))
+        return(self._request(device_addr = device_addr, instr = 11, timeout = timeout, mode = mode, hack = hack))
 
 
-    def report_server_id(self, device_addr: int, **kwargs) -> dict:
+    def report_server_id(self, device_addr: int, *,
+                         timeout: Optional[float] = None, mode: str = 'fast', hack: Optional[str] = None) -> dict:
         """Implements Modbus function 17: Report server ID.
 
         :param device_addr: Modbus slave address of the device (1 to 247).
@@ -645,7 +665,7 @@ class Modbus:
         :raises serial.SerialException: Serial port is missing, busy,
                                         or can not be configured.
         """        
-        return(self._request(device_addr = device_addr, instr = 17, **kwargs))
+        return(self._request(device_addr = device_addr, instr = 17, timeout = timeout, mode = mode, hack = hack))
 
     def _request(self, device_addr: int, instr: int, **kwargs):
         """Process a request and complete the Modbus errors with its address and its function."""
@@ -658,7 +678,8 @@ class Modbus:
             raise
 
     def _process_request(self, device_addr: int, instr: int,
-                 mode: str = 'fast', hack: str = None, **kwargs) -> list:
+                 mode: str = 'fast', hack: Optional[str] = None,
+                 timeout: Optional[float] = None, **kwargs):
         """Modbus general request function
         Supported Modbus functions:
             * Function 03 (read holding registers)
@@ -673,6 +694,7 @@ class Modbus:
             * Function 22 (Mask write register)
             * Function 43 (Read Device Identification)
 
+        :param timeout: timeout to be used instead of the default timeout
         :param kwargs:
                 reg_addr (int): first register address or coil address
                 nb_reg (int): nb of registers to read / write
@@ -683,7 +705,6 @@ class Modbus:
                 object_id (int): object id required for function 43
                 and_mask (int): and mask required for function 22
                 or_mask (int): or mask required for function 22
-                timeout (float): modbus timeout to be used instead of default timeout
 
         :returns: Value(s) returned by the modbus device (int, list[int] or dict)
 
@@ -742,6 +763,8 @@ class Modbus:
                                 f"is not in {DATA_RANGE}")
             # If data is a list of int
             else:
+                if len(kwargs['data']) == 0:
+                    raise ValueError("No value to write")
                 if len(kwargs['data']) > MAX_WRITE_LENGTH:
                     raise ValueError(f"Data lenght > {MAX_WRITE_LENGTH}")
                 for i, word in enumerate(kwargs['data']):
@@ -750,7 +773,6 @@ class Modbus:
                                         f"is not in {DATA_RANGE}")
 
         # Serial timeout management
-        timeout = kwargs.get('timeout')
         # Not fine but does not increase significantly the execution time
         self._set_serial_timeout(self.default_timeout if timeout is None else timeout)
         

@@ -265,6 +265,53 @@ class TestSharing(unittest.TestCase):
         thread.join()
         self.assertEqual(free, [True])
 
+class TestArguments(unittest.TestCase):
+    """Nothing is sent if an argument is wrong."""
+    METHODS = {"read_registers": (1, 0, 1), "read_register": (1, 0), "write_single_coil": (1, 0, "ON"),
+               "write_register": (1, 0, 1), "mask_write_register": (1, 0, 1, 1), "query_data": (1, 1),
+               "restart_communication": (1,), "return_diag_register": (1,), "force_listen_only": (1,),
+               "diag_read": (1, 11), "clear_overrun": (1,), "write_registers": (1, 0, [1]), "read_device_id": (1,),
+               "get_comm_event_log": (1,), "get_comm_event_counter": (1,), "report_server_id": (1,)}
+
+    def setUp(self):
+        self.link = link_with([])
+        self.sent = []
+        self.link.register_feedback_handler(lambda **items: self.sent.append(items["Sent"]) if "Sent" in items else None)
+
+    def test_all_the_methods_are_tested(self):
+        others = {"open", "close", "register_feedback_handler"}
+        public = {name for name, item in vars(modbus.Modbus).items() if callable(item) and not name.startswith("_")}
+        self.assertEqual(public - others, set(self.METHODS))
+
+    def test_unknown_argument(self):
+        for name, args in self.METHODS.items():
+            with self.subTest(name = name), self.assertRaises(TypeError) as caught:
+                getattr(self.link, name)(*args, timeuot = 1)
+            self.assertIn("timeuot", str(caught.exception))
+        self.assertEqual(self.sent, [])
+
+    def test_wrong_option(self):
+        for name, args in self.METHODS.items():
+            for option in ({"mode": "slow"}, {"hack": "other"}, {"timeout": "1"}):
+                with self.subTest(name = name, option = option), self.assertRaises(ValueError):
+                    getattr(self.link, name)(*args, **option)
+        self.assertEqual(self.sent, [])
+
+    def test_options_are_used(self):
+        """The timeout, the mode and the hack reach the request."""
+        for name, args in self.METHODS.items():
+            with self.subTest(name = name), mock.patch.object(self.link, "_receive_frame", side_effect = modbus.InvalidResponseError) as received:
+                with self.assertRaises(modbus.InvalidResponseError):
+                    getattr(self.link, name)(*args, timeout = 3, mode = "legacy", hack = "corrupt_crc")
+                received.assert_called_once_with("legacy")
+                self.assertEqual(self.link.serial_link.timeout, 3)
+                self.assertNotEqual(modbus._crc16(self.sent[-1]), 0)
+
+    def test_empty_list(self):
+        with self.assertRaises(ValueError):
+            self.link.write_registers(1, 0, [])
+        self.assertEqual(self.sent, [])
+
 class TestErrors(unittest.TestCase):
     OBJECTS = [0, 3, *b"ABC", 1, 2, *b"DE"]
     FRAME = [1, 43, 14, 1, 1, 0, 0, 2, *OBJECTS]
